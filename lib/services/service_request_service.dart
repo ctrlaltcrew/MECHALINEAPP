@@ -1,0 +1,552 @@
+import 'dart:io';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart'; // FirebaseAuth User
+import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/foundation.dart';
+import 'package:mechaline/models/service_request.dart';
+import 'package:mechaline/models/user.dart'
+    as app_models; // ✅ alias for your app's User model
+import 'package:mechaline/services/location_service.dart';
+import 'package:mechaline/services/notification_service.dart';
+import 'package:mechaline/services/chat_service.dart';
+import 'package:mechaline/services/payment_service.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
+
+class ServiceRequestService {
+  final FirebaseAuth _auth = FirebaseAuth.instance;
+  final FirebaseFirestore _db = FirebaseFirestore.instance;
+  final FirebaseStorage _storage = FirebaseStorage.instance;
+  final PaymentService _paymentService = PaymentService();
+
+  // -------------------------
+  // Active Requests (Client)
+  // -------------------------
+  Future<List<ServiceRequest>> getActiveRequests() async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) throw Exception('Not authenticated');
+
+    final snap = await _db
+        .collection('serviceRequests')
+        .where('status', isEqualTo: 'active')
+        .where('client_id', isEqualTo: uid)
+        .get();
+
+    return snap.docs
+        .map((doc) => ServiceRequest.fromMap(doc.data(), doc.id))
+        .toList();
+  }
+
+  // -------------------------
+  // Active Jobs (Mechanic)
+  // -------------------------
+  Future<List<ServiceRequest>> getMechanicActiveJobs() async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) throw Exception('Not authenticated');
+
+    final snap = await _db
+        .collection('serviceRequests')
+        .where('mechanic_id', isEqualTo: uid)
+        .where('status', whereIn: ['accepted', 'in_progress']).get();
+
+    final requests = <ServiceRequest>[];
+    for (var doc in snap.docs) {
+      final data = doc.data();
+      final clientId = data['client_id'];
+
+      // Fetch client details
+      if (clientId != null && clientId.isNotEmpty) {
+        try {
+          final clientDoc = await _db.collection('users').doc(clientId).get();
+          if (clientDoc.exists) {
+            data['client'] = clientDoc.data();
+          }
+        } catch (e) {
+          debugPrint('Error fetching client data: $e');
+        }
+      }
+
+      requests.add(ServiceRequest.fromMap(data, doc.id));
+    }
+
+    return requests;
+  }
+
+  // -------------------------
+  // History
+  // -------------------------
+  Future<List<ServiceRequest>> getServiceHistory() async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) throw Exception('Not authenticated');
+
+    final snap = await _db
+        .collection('serviceRequests')
+        .where('client_id', isEqualTo: uid)
+        .where('status', isEqualTo: 'completed')
+        .get();
+
+    return snap.docs
+        .map((doc) => ServiceRequest.fromMap(doc.data(), doc.id))
+        .toList();
+  }
+
+  // -------------------------
+  // Mechanic History
+  // -------------------------
+  Future<List<ServiceRequest>> getMechanicServiceHistory() async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) throw Exception('Not authenticated');
+
+    final snap = await _db
+        .collection('serviceRequests')
+        .where('mechanic_id', isEqualTo: uid)
+        .where('status', isEqualTo: 'completed')
+        .orderBy('updated_at', descending: true)
+        .get();
+
+    final requests = <ServiceRequest>[];
+    for (var doc in snap.docs) {
+      final data = doc.data();
+      final clientId = data['client_id'];
+
+      // Fetch client details
+      if (clientId != null && clientId.isNotEmpty) {
+        try {
+          final clientDoc = await _db.collection('users').doc(clientId).get();
+          if (clientDoc.exists) {
+            data['client'] = clientDoc.data();
+          }
+        } catch (e) {
+          debugPrint('Error fetching client data: $e');
+        }
+      }
+
+      requests.add(ServiceRequest.fromMap(data, doc.id));
+    }
+
+    return requests;
+  }
+
+  // -------------------------
+  // Details
+  // -------------------------
+  Future<ServiceRequest?> getServiceRequestDetails(String requestId) async {
+    final snap = await _db.collection('serviceRequests').doc(requestId).get();
+    if (!snap.exists) return null;
+    return ServiceRequest.fromMap(snap.data()!, snap.id);
+  }
+
+  // -------------------------
+  // Create Request
+  // -------------------------
+  Future<void> createServiceRequest({
+    required String title,
+    required String description,
+    required double latitude,
+    required double longitude,
+    required String address,
+    List<File>? images,
+    DateTime? scheduledTime,
+    bool needsCargo = false,
+    double? cargoDistance,
+  }) async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) throw Exception('Not authenticated');
+
+    final data = {
+      'title': title,
+      'description': description,
+      'latitude': latitude,
+      'longitude': longitude,
+      'address': address,
+      'client_id': uid,
+      'status': 'pending',
+      'needs_cargo': needsCargo,
+      if (cargoDistance != null) 'cargo_distance': cargoDistance,
+      'created_at': FieldValue.serverTimestamp(),
+      if (scheduledTime != null)
+        'scheduled_time': Timestamp.fromDate(scheduledTime),
+    };
+
+    final docRef = await _db.collection('serviceRequests').add(data);
+
+    // Upload images if provided
+    if (images != null && images.isNotEmpty) {
+      final urls = <String>[];
+      for (var i = 0; i < images.length; i++) {
+        final ref =
+            _storage.ref().child('service_requests/${docRef.id}/image_$i.jpg');
+        await ref.putFile(images[i]);
+        final url = await ref.getDownloadURL();
+        urls.add(url);
+      }
+      await docRef.update({'images': urls});
+    }
+
+    // Notify nearby mechanics about the new job
+    try {
+      await NotificationService().notifyNewServiceRequest(
+        requestId: docRef.id,
+        title: title,
+        latitude: latitude,
+        longitude: longitude,
+        address: address,
+      );
+    } catch (e) {
+      debugPrint('Error sending notifications: $e');
+    }
+  }
+
+  // -------------------------
+  // Update Status
+  // -------------------------
+  Future<void> updateServiceRequestStatus({
+    required String requestId,
+    required String status,
+    double? finalCost,
+  }) async {
+    final update = {
+      'status': status,
+      if (finalCost != null) 'final_cost': finalCost,
+      'updated_at': FieldValue.serverTimestamp(),
+      if (status == 'completed') 'completed_at': FieldValue.serverTimestamp(),
+    };
+    await _db.collection('serviceRequests').doc(requestId).update(update);
+
+    // Get request details for notifications
+    try {
+      final requestDoc =
+          await _db.collection('serviceRequests').doc(requestId).get();
+      if (!requestDoc.exists) return;
+
+      final requestData = requestDoc.data()!;
+      final clientId = requestData['client_id'];
+      final mechanicId = requestData['mechanic_id'];
+      final serviceTitle = requestData['title'] ?? 'service';
+
+      if (clientId == null || mechanicId == null) return;
+
+      // Get mechanic name
+      final mechanicDoc = await _db.collection('users').doc(mechanicId).get();
+      final mechanicName = mechanicDoc.data()?['name'] ?? 'Mechanic';
+
+      // Create chat and send system message + notification based on status
+      final chatService = ChatService();
+      final chatId = await chatService.createChat(
+        clientId: clientId,
+        mechanicId: mechanicId,
+        serviceRequestId: requestId,
+      );
+
+      switch (status) {
+        case 'in_progress':
+          await chatService.sendSystemMessage(
+            chatId: chatId,
+            message: '🔧 Mechanic has started working on your vehicle',
+          );
+          await NotificationService().notifyWorkInProgress(
+            clientId: clientId,
+            mechanicName: mechanicName,
+          );
+          break;
+
+        case 'on_the_way':
+          await chatService.sendSystemMessage(
+            chatId: chatId,
+            message: '🚗 Mechanic is on the way to your location',
+          );
+          await NotificationService().notifyMechanicEnRoute(
+            clientId: clientId,
+            mechanicName: mechanicName,
+          );
+          break;
+
+        case 'arrived':
+          await chatService.sendSystemMessage(
+            chatId: chatId,
+            message: '📍 Mechanic has arrived at your location',
+          );
+          await NotificationService().notifyMechanicArrived(
+            clientId: clientId,
+            mechanicName: mechanicName,
+          );
+          break;
+
+        case 'completed':
+          await chatService.sendSystemMessage(
+            chatId: chatId,
+            message: '✅ Work completed! Please review the service.',
+          );
+          await NotificationService().notifyWorkCompleted(
+            clientId: clientId,
+            mechanicName: mechanicName,
+            serviceTitle: serviceTitle,
+          );
+
+          // Record payment and update total spent if final cost is provided
+          if (finalCost != null && finalCost > 0) {
+            try {
+              await _paymentService.recordPayment(
+                clientId: clientId,
+                serviceRequestId: requestId,
+                amount: finalCost,
+                paymentMethod:
+                    'cash', // Default to cash, can be updated when payment gateway is integrated
+                mechanicId: mechanicId,
+                metadata: {
+                  'service_title': serviceTitle,
+                  'completed_at': DateTime.now().toIso8601String(),
+                },
+              );
+              debugPrint(
+                  '✅ Payment recorded: Rs $finalCost for request $requestId');
+            } catch (e) {
+              debugPrint('❌ Error recording payment: $e');
+              // Don't throw error - payment tracking is supplementary
+            }
+          }
+          break;
+      }
+    } catch (e) {
+      debugPrint('Error sending status update notification: $e');
+    }
+  }
+
+  // -------------------------
+  // Accept Request (Mechanic)
+  // -------------------------
+  Future<void> acceptServiceRequest({
+    required String requestId,
+    required double estimatedCost,
+  }) async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) throw Exception('Not authenticated');
+
+    // Get mechanic and service request details
+    final mechanicDoc = await _db.collection('users').doc(uid).get();
+    final requestDoc =
+        await _db.collection('serviceRequests').doc(requestId).get();
+
+    if (!mechanicDoc.exists || !requestDoc.exists) {
+      throw Exception('Mechanic or request not found');
+    }
+
+    final mechanicName = mechanicDoc.data()?['name'] ?? 'Mechanic';
+    final requestData = requestDoc.data()!;
+    final clientId = requestData['client_id'];
+    final serviceTitle = requestData['title'] ?? 'service request';
+
+    await _db.collection('serviceRequests').doc(requestId).update({
+      'mechanic_id': uid,
+      'status': 'accepted',
+      'estimated_cost': estimatedCost,
+      'accepted_at': FieldValue.serverTimestamp(),
+      'updated_at': FieldValue.serverTimestamp(),
+    });
+
+    // Send notification to client
+    if (clientId != null) {
+      try {
+        await NotificationService().notifyJobAccepted(
+          clientId: clientId,
+          mechanicName: mechanicName,
+          serviceTitle: serviceTitle,
+        );
+      } catch (e) {
+        debugPrint('Error sending job accepted notification: $e');
+      }
+    }
+  }
+
+  // -------------------------
+  // Nearby Requests (Mechanic)
+  // -------------------------
+  Future<List<ServiceRequest>> getNearbyServiceRequests({
+    required double latitude,
+    required double longitude,
+    double radiusKm = 10.0,
+  }) async {
+    // Firestore doesn't support geo queries natively; use GeoFlutterFire or filter client-side.
+    final snap = await _db
+        .collection('serviceRequests')
+        .where('status', isEqualTo: 'pending')
+        .get();
+
+    final origin = LatLng(latitude, longitude);
+    final locationService = LocationService();
+
+    final requests = <ServiceRequest>[];
+
+    for (final doc in snap.docs) {
+      try {
+        final data = doc.data();
+
+        // Skip jobs that already have a mechanic assigned
+        if (data['mechanic_id'] != null &&
+            data['mechanic_id'].toString().isNotEmpty) {
+          continue;
+        }
+
+        // Get request location
+        final double reqLat =
+            double.tryParse(data['latitude'].toString()) ?? 0.0;
+        final double reqLng =
+            double.tryParse(data['longitude'].toString()) ?? 0.0;
+
+        if (reqLat == 0.0 && reqLng == 0.0) {
+          // Skip requests with invalid coordinates
+          continue;
+        }
+
+        // Calculate distance to request
+        final distanceMeters = locationService.calculateDistance(
+          origin,
+          LatLng(reqLat, reqLng),
+        );
+
+        // Only include if within radius
+        if (distanceMeters <= radiusKm * 1000) {
+          requests.add(ServiceRequest.fromMap(data, doc.id));
+        }
+      } catch (e) {
+        debugPrint('Error parsing service request doc ${doc.id}: $e');
+        continue;
+      }
+    }
+
+    return requests;
+  }
+
+  // -------------------------
+  // Nearby Mechanics (Client)
+  // -------------------------
+  /// Returns a list of mechanics along with their distance (in meters)
+  /// from the provided `latitude`/`longitude`.
+  ///
+  /// Each entry in the returned list is a `Map<String, dynamic>` with keys:
+  /// - 'user': an instance of `app_models.User`
+  /// - 'distanceMeters': a `double` distance in meters
+  Future<List<Map<String, dynamic>>> getNearbyMechanics({
+    required double latitude,
+    required double longitude,
+    double radiusKm = 10.0,
+  }) async {
+    final snap = await _db
+        .collection('users')
+        .where('user_type', isEqualTo: 'mechanic')
+        .get();
+
+    final origin = LatLng(latitude, longitude);
+    final locationService = LocationService();
+
+    final results = <Map<String, dynamic>>[];
+
+    for (final doc in snap.docs) {
+      try {
+        final data = doc.data();
+        // Expect optional `location: { lat, lng }
+        final locMap = data['location'];
+        if (locMap is Map<String, dynamic> &&
+            locMap['lat'] != null &&
+            locMap['lng'] != null) {
+          final double lat = double.tryParse(locMap['lat'].toString()) ?? 0.0;
+          final double lng = double.tryParse(locMap['lng'].toString()) ?? 0.0;
+          final distanceMeters =
+              locationService.calculateDistance(origin, LatLng(lat, lng));
+          if (distanceMeters <= radiusKm * 1000) {
+            // Fetch reviews for this mechanic
+            final reviewsSnap = await _db
+                .collection('reviews')
+                .where('mechanic_id', isEqualTo: doc.id)
+                .get();
+
+            double averageRating = 0.0;
+            int reviewCount = 0;
+
+            if (reviewsSnap.docs.isNotEmpty) {
+              final ratings = reviewsSnap.docs
+                  .map((r) => (r.data()['rating'] as num?)?.toDouble() ?? 0.0)
+                  .toList();
+              averageRating = ratings.isEmpty
+                  ? 0.0
+                  : ratings.reduce((a, b) => a + b) / ratings.length;
+              reviewCount = reviewsSnap.docs.length;
+            }
+
+            final user = app_models.User.fromMap(data, doc.id);
+
+            results.add({
+              'user': user,
+              'distanceMeters': distanceMeters,
+              'rating': averageRating,
+              'reviewCount': reviewCount,
+            });
+          }
+        } else {
+          // If no location present, skip (can't compute distance)
+          continue;
+        }
+      } catch (e) {
+        // Skip problematic documents but continue processing others
+        debugPrint('Error parsing mechanic doc ${doc.id}: $e');
+        continue;
+      }
+    }
+
+    // Sort by proximity
+    results.sort((a, b) => (a['distanceMeters'] as double)
+        .compareTo(b['distanceMeters'] as double));
+    return results;
+  }
+
+  // -------------------------
+  // Submit Review
+  // -------------------------
+  Future<void> submitReview({
+    required String requestId,
+    required String mechanicId,
+    required double rating,
+    required String comment,
+  }) async {
+    await _db.collection('reviews').add({
+      'service_request_id': requestId,
+      'mechanic_id': mechanicId,
+      'rating': rating,
+      'comment': comment,
+      'created_at': FieldValue.serverTimestamp(),
+    });
+  }
+
+  // -------------------------
+  // Create lightweight chat session as a ServiceRequest
+  // -------------------------
+  Future<ServiceRequest> createChatSession({
+    required String mechanicId,
+    String title = 'Chat',
+    String description = '',
+    double? latitude,
+    double? longitude,
+    String address = '',
+  }) async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) throw Exception('Not authenticated');
+
+    final data = {
+      'title': title,
+      'description': description,
+      'latitude': latitude ?? 0.0,
+      'longitude': longitude ?? 0.0,
+      'address': address,
+      'client_id': uid,
+      'mechanic_id': mechanicId,
+      'status': 'chat',
+      'created_at': FieldValue.serverTimestamp(),
+      'updated_at': FieldValue.serverTimestamp(),
+    };
+
+    final docRef = await _db.collection('serviceRequests').add(data);
+    // Wait for the document to exist and read it back
+    final snap = await docRef.get();
+    return ServiceRequest.fromMap(
+        snap.data() ?? data as Map<String, dynamic>, docRef.id);
+  }
+}

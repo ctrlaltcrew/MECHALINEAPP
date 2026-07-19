@@ -1,0 +1,140 @@
+import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+class AuthProvider extends ChangeNotifier {
+  final FirebaseAuth _auth = FirebaseAuth.instance;
+  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+
+  User? get firebaseUser => _auth.currentUser;
+  bool get isAuthenticated => firebaseUser != null;
+
+  bool _isLoading = false;
+  String? _error;
+  Map<String, dynamic>? _userProfile;
+
+  bool get isLoading => _isLoading;
+  String? get error => _error;
+  Map<String, dynamic>? get userProfile => _userProfile;
+
+  AuthProvider() {
+    _auth.authStateChanges().listen((user) {
+      notifyListeners(); // auto-login / auto-logout
+    });
+  }
+
+  /// REGISTER
+  Future<bool> register({
+    required String name,
+    required String email,
+    required String password,
+    required String phone,
+    required String userType,
+  }) async {
+    try {
+      _isLoading = true;
+      _error = null;
+      notifyListeners();
+
+      final cred = await _auth.createUserWithEmailAndPassword(
+        email: email,
+        password: password,
+      );
+
+      await _firestore.collection('users').doc(cred.user!.uid).set({
+        'uid': cred.user!.uid,
+        'name': name,
+        'email': email,
+        'phone': phone,
+        'userType': userType,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+
+      _isLoading = false;
+      notifyListeners();
+      return true;
+    } on FirebaseAuthException catch (e) {
+      _isLoading = false;
+      if (e.code == 'email-already-in-use') {
+        _error = 'This email is already registered. Please log in instead.';
+      } else if (e.code == 'weak-password') {
+        _error = 'Password is too weak. Please choose a stronger one.';
+      } else {
+        _error = e.message;
+      }
+      notifyListeners();
+      return false;
+    } catch (e) {
+      _isLoading = false;
+      _error = e.toString();
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// LOGIN
+  Future<bool> login({
+    required String email,
+    required String password,
+  }) async {
+    try {
+      _isLoading = true;
+      _error = null;
+      notifyListeners();
+
+      final credential = await _auth.signInWithEmailAndPassword(
+        email: email,
+        password: password,
+      );
+
+      final user = credential.user;
+      if (user == null) throw Exception("Login failed");
+
+      // Load Firestore profile
+      final doc = await _firestore.collection('users').doc(user.uid).get();
+      if (doc.exists) {
+        _userProfile = doc.data();
+      } else {
+        throw Exception("User profile not found in Firestore");
+      }
+
+      _isLoading = false;
+      notifyListeners();
+      return true;
+    } on FirebaseAuthException catch (e) {
+      _isLoading = false;
+      switch (e.code) {
+        case 'user-not-found':
+          _error = 'No account found for this email.';
+          break;
+        case 'wrong-password':
+          _error = 'Incorrect password. Please try again.';
+          break;
+        case 'user-disabled':
+          _error = 'This account has been disabled.';
+          break;
+        default:
+          _error = e.message ?? 'Login failed. Please try again.';
+      }
+      notifyListeners();
+      return false;
+    } catch (e) {
+      _isLoading = false;
+      _error = e.toString();
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// LOGOUT
+  Future<void> logout() async {
+    await _auth.signOut();
+    _userProfile = null;
+    notifyListeners();
+  }
+
+  void clearError() {
+    _error = null;
+    notifyListeners();
+  }
+}

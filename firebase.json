@@ -1,0 +1,27 @@
+{
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "storage": {
+    "rules": "storage.rules"
+  },
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "mechaline-d614f",
+          "appId": "1:757552937980:android:569c51e1e58170b9c5d079",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "mechaline-d614f",
+          "configurations": {
+            "android": "1:757552937980:android:569c51e1e58170b9c5d079"
+          }
+        }
+      }
+    }
+  }
+}

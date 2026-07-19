@@ -1,0 +1,424 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+import 'package:mechaline/providers/auth_provider.dart';
+import 'package:mechaline/providers/theme_provider.dart';
+import 'package:mechaline/services/service_request_service.dart';
+import 'package:mechaline/services/location_service.dart';
+import 'package:mechaline/services/notification_service.dart';
+import 'package:mechaline/models/service_request.dart';
+
+import 'package:mechaline/screens/mechanic/mechanic_profile_screen.dart';
+import 'package:mechaline/screens/mechanic/mechanic_service_history_screen.dart';
+import 'package:mechaline/screens/mechanic/mechanic_active_job_screen.dart';
+import 'package:mechaline/screens/mechanic/mechanic_chats_list_screen.dart';
+import 'package:mechaline/utils/constants.dart';
+import 'package:mechaline/widgets/mechanic_bottom_nav.dart';
+
+class MechanicDashboardScreen extends StatefulWidget {
+  const MechanicDashboardScreen({super.key});
+
+  @override
+  State<MechanicDashboardScreen> createState() =>
+      _MechanicDashboardScreenState();
+}
+
+class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
+  GoogleMapController? _mapController;
+  int _currentIndex = 0;
+
+  final ServiceRequestService _serviceRequestService = ServiceRequestService();
+  final LocationService _locationService = LocationService();
+  List<ServiceRequest> _activeRequests = [];
+  ServiceRequest? _currentRequest;
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadActiveRequests();
+    // Start listening for nearby job notifications
+    NotificationService().startListeningForNearbyJobs();
+  }
+
+  Future<void> _loadActiveRequests() async {
+    setState(() => _isLoading = true);
+    try {
+      // First check if mechanic has any active jobs
+      final activeJobs = await _serviceRequestService.getMechanicActiveJobs();
+
+      if (activeJobs.isNotEmpty) {
+        // Mechanic has active jobs
+        setState(() {
+          _activeRequests = activeJobs;
+          _currentRequest = activeJobs.first;
+          _isLoading = false;
+        });
+        return;
+      }
+
+      // No active jobs, so fetch nearby pending requests
+      final position = await _locationService.getCurrentLocation();
+      final latitude = position.latitude ?? 0.0;
+      final longitude = position.longitude ?? 0.0;
+
+      final requests = await _serviceRequestService.getNearbyServiceRequests(
+        latitude: latitude,
+        longitude: longitude,
+        radiusKm: 10.0,
+      );
+
+      setState(() {
+        _activeRequests = requests;
+        _currentRequest = null; // No active job yet
+        _isLoading = false;
+      });
+    } catch (e) {
+      debugPrint('Error loading active requests: $e');
+      setState(() {
+        _activeRequests = [];
+        _currentRequest = null;
+        _isLoading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final authProvider = Provider.of<AuthProvider>(context);
+    final themeProvider = Provider.of<ThemeProvider>(context);
+    final isDarkMode = themeProvider.isDarkMode;
+
+    final hasActiveJob = _currentRequest != null;
+
+    return PopScope(
+      canPop: false,
+      onPopInvoked: (didPop) async {
+        if (didPop) return;
+        // Show confirmation dialog before exiting app
+        final shouldExit = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Exit App'),
+            content: const Text('Do you want to exit MechaLine?'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Exit'),
+              ),
+            ],
+          ),
+        );
+        if (shouldExit == true && context.mounted) {
+          Navigator.of(context).pop();
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          automaticallyImplyLeading: false,
+          title: Text(_getAppBarTitle()),
+          actions: [
+            IconButton(
+              icon: Icon(isDarkMode ? Icons.light_mode : Icons.dark_mode),
+              onPressed: () => themeProvider.toggleTheme(),
+            ),
+            IconButton(
+              icon: CircleAvatar(
+                radius: 16,
+                backgroundColor: AppColors.primary.withOpacity(0.1),
+                backgroundImage: authProvider.firebaseUser?.photoURL != null
+                    ? NetworkImage(authProvider.firebaseUser!.photoURL!)
+                    : authProvider.userProfile?['profile_image_url'] != null
+                        ? NetworkImage(
+                            authProvider.userProfile!['profile_image_url'])
+                        : null,
+                child: (authProvider.firebaseUser?.photoURL == null &&
+                        authProvider.userProfile?['profile_image_url'] == null)
+                    ? Text(
+                        authProvider.userProfile?['name']
+                                    ?.toString()
+                                    .isNotEmpty ==
+                                true
+                            ? authProvider.userProfile!['name']
+                                .toString()[0]
+                                .toUpperCase()
+                            : authProvider.firebaseUser?.displayName
+                                        ?.isNotEmpty ==
+                                    true
+                                ? authProvider.firebaseUser!.displayName![0]
+                                    .toUpperCase()
+                                : authProvider
+                                            .firebaseUser?.email?.isNotEmpty ==
+                                        true
+                                    ? authProvider.firebaseUser!.email![0]
+                                        .toUpperCase()
+                                    : 'M',
+                        style: const TextStyle(
+                            color: AppColors.primary,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16),
+                      )
+                    : null,
+              ),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                    builder: (_) => const MechanicProfileScreen()),
+              ),
+            ),
+          ],
+        ),
+        body: _buildBody(hasActiveJob),
+        bottomNavigationBar: MechanicBottomNav(
+          currentIndex: _currentIndex,
+          onTap: (index) => setState(() => _currentIndex = index),
+        ),
+      ),
+    );
+  }
+
+  String _getAppBarTitle() {
+    switch (_currentIndex) {
+      case 0:
+        return 'Dashboard';
+      case 1:
+        return 'Active Job';
+      case 2:
+        return 'Chats';
+      case 3:
+        return 'Service History';
+      case 4:
+        return 'Profile';
+      default:
+        return 'MechaLine';
+    }
+  }
+
+  Widget _buildBody(bool hasActiveJob) {
+    switch (_currentIndex) {
+      case 0:
+        // Dashboard always shows available jobs
+        return _buildAvailableJobsView();
+      case 1:
+        return const MechanicActiveJobScreen();
+      case 2:
+        return const MechanicChatsListScreen();
+      case 3:
+        return const MechanicServiceHistoryScreen();
+      case 4:
+        return const MechanicProfileScreen();
+      default:
+        return const Center(child: Text('Page not found'));
+    }
+  }
+
+  Widget _buildAvailableJobsView() {
+    final themeProvider = Provider.of<ThemeProvider>(context);
+    final isDarkMode = themeProvider.isDarkMode;
+
+    if (_isLoading)
+      return const Center(
+          child: CircularProgressIndicator(color: AppColors.primary));
+
+    if (_activeRequests.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.work_outline,
+                size: 48, color: isDarkMode ? Colors.white30 : Colors.black12),
+            const SizedBox(height: 16),
+            Text('No available jobs',
+                style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: isDarkMode ? Colors.white70 : Colors.black54)),
+            const SizedBox(height: 8),
+            Text('Check back later for new service requests',
+                style: TextStyle(
+                    fontSize: 14,
+                    color: isDarkMode ? Colors.white60 : Colors.black45),
+                textAlign: TextAlign.center),
+          ],
+        ),
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.all(16),
+      itemCount: _activeRequests.length,
+      itemBuilder: (context, index) {
+        final request = _activeRequests[index];
+        return Card(
+          margin: const EdgeInsets.only(bottom: 12),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          color: isDarkMode ? Colors.grey[850] : Colors.white,
+          elevation: 2,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: AppColors.success.withOpacity(0.1),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text('Vehicle Issue',
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.success)),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(request.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: isDarkMode ? Colors.white : Colors.black)),
+                  ),
+                ]),
+                const SizedBox(height: 8),
+                Text(request.description,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 14,
+                        color: isDarkMode ? Colors.white70 : Colors.black54)),
+                const SizedBox(height: 8),
+                FutureBuilder<Map<String, dynamic>?>(
+                  future: _getClientDetails(request.clientId),
+                  builder: (context, snapshot) {
+                    final clientName = snapshot.data?['name'] ?? 'Client';
+                    return Row(children: [
+                      Icon(Icons.person,
+                          size: 16,
+                          color: isDarkMode ? Colors.white60 : Colors.black45),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text('Client: $clientName',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 12,
+                                color: isDarkMode
+                                    ? Colors.white60
+                                    : Colors.black45)),
+                      ),
+                    ]);
+                  },
+                ),
+                const SizedBox(height: 4),
+                Row(children: [
+                  Icon(Icons.location_on,
+                      size: 16,
+                      color: isDarkMode ? Colors.white60 : Colors.black45),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                        'Address: ${request.address.isNotEmpty ? request.address : 'N/A'}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 12,
+                            color:
+                                isDarkMode ? Colors.white60 : Colors.black45)),
+                  ),
+                ]),
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.bottomRight,
+                  child: ElevatedButton(
+                    onPressed: () async {
+                      try {
+                        // Show loading
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Accepting job...')),
+                        );
+
+                        await _serviceRequestService.acceptServiceRequest(
+                          requestId: request.id,
+                          estimatedCost: request.estimatedCost ?? 100.0,
+                        );
+
+                        // Remove from list immediately
+                        setState(() {
+                          _activeRequests
+                              .removeWhere((r) => r.id == request.id);
+                        });
+
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                                content: Text('Job accepted successfully!')),
+                          );
+
+                          // Navigate to active job screen
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const MechanicActiveJobScreen(),
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Error: $e')),
+                          );
+                        }
+                      }
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 8),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8)),
+                    ),
+                    child: const Text('Accept Job'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<Map<String, dynamic>?> _getClientDetails(String clientId) async {
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(clientId)
+          .get();
+      return doc.data();
+    } catch (e) {
+      debugPrint('Error fetching client details: $e');
+      return null;
+    }
+  }
+
+  // Dark mode map style (replace with actual JSON if needed)
+  static const String _darkMapStyle = '''
+  [
+    {"elementType": "geometry","stylers":[{"color":"#212121"}]},
+    {"elementType": "labels.icon","stylers":[{"visibility":"off"}]},
+    {"elementType": "labels.text.fill","stylers":[{"color":"#757575"}]},
+    {"elementType": "labels.text.stroke","stylers":[{"color":"#212121"}]}
+  ]
+  ''';
+}
