@@ -1,56 +1,40 @@
 {
   "project_info": {
-    "project_number": "757552937980",
-    "project_id": "mechaline-d614f",
-    "storage_bucket": "mechaline-d614f.firebasestorage.app"
+    "project_number": "648317481380",
+    "project_id": "mechaline-25192",
+    "storage_bucket": "mechaline-25192.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:757552937980:android:0d53be61ecbf56afc5d079",
+        "mobilesdk_app_id": "1:648317481380:android:fd1515ae66d3b22ac11131",
         "android_client_info": {
           "package_name": "com.mechaline.mcp"
         }
       },
       "oauth_client": [
         {
-          "client_id": "757552937980-nlng533c5et7tiefp5242af7dfc6buvv.apps.googleusercontent.com",
-          "client_type": 1,
-          "android_info": {
-            "package_name": "com.mechaline.mcp",
-            "certificate_hash": "6dae73dd9b2d10efdea85544bab9314a365a6be6"
-          }
-        },
-        {
-          "client_id": "757552937980-r3i7eqd857542k1bju5ctf5hdla79vc3.apps.googleusercontent.com",
-          "client_type": 1,
-          "android_info": {
-            "package_name": "com.mechaline.mcp",
-            "certificate_hash": "a480ce99e787aa7ce1e223b8ea7f9d448de376ea"
-          }
-        },
-        {
-          "client_id": "757552937980-n1786ejrad29tibdua8pv1tkgr3o06v6.apps.googleusercontent.com",
+          "client_id": "648317481380-sj6fqi1g4nq8gnqc3tppuuog095cd3ho.apps.googleusercontent.com",
           "client_type": 3
         }
       ],
       "api_key": [
         {
-          "current_key": "AIzaSyDcIfMprKv30g_sf91ivfqxhmeU4Ipint8"
+          "current_key": "AIzaSyDivRPgNkqivTSa9RdCF0LTI9VTj3xp9_A"
         }
       ],
       "services": {
         "appinvite_service": {
           "other_platform_oauth_client": [
             {
-              "client_id": "757552937980-n1786ejrad29tibdua8pv1tkgr3o06v6.apps.googleusercontent.com",
+              "client_id": "648317481380-sj6fqi1g4nq8gnqc3tppuuog095cd3ho.apps.googleusercontent.com",
               "client_type": 3
             },
             {
-              "client_id": "757552937980-9gtqp8g2us8jfebmhshr11hls73o4ocl.apps.googleusercontent.com",
+              "client_id": "648317481380-4e77thlmfvl83vi240r3h5me2q8g04fn.apps.googleusercontent.com",
               "client_type": 2,
               "ios_info": {
-                "bundle_id": "com.example.mcp"
+                "bundle_id": "com.example.flutterApplication1"
               }
             }
           ]

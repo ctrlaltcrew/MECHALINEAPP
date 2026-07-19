@@ -53,10 +53,10 @@ class DefaultFirebaseOptions {
   }
 
   static const FirebaseOptions android = FirebaseOptions(
-    apiKey: 'AIzaSyDcIfMprKv30g_sf91ivfqxhmeU4Ipint8',
-    appId: '1:757552937980:android:569c51e1e58170b9c5d079',
-    messagingSenderId: '757552937980',
-    projectId: 'mechaline-d614f',
-    storageBucket: 'mechaline-d614f.firebasestorage.app',
+    apiKey: 'AIzaSyDivRPgNkqivTSa9RdCF0LTI9VTj3xp9_A',
+    appId: '1:648317481380:android:fd1515ae66d3b22ac11131',
+    messagingSenderId: '648317481380',
+    projectId: 'mechaline-25192',
+    storageBucket: 'mechaline-25192.firebasestorage.app',
   );
 }

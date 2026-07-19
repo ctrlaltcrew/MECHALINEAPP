@@ -5,20 +5,29 @@
   "storage": {
     "rules": "storage.rules"
   },
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "MechaLine",
+        "supportEmail": "info@mechaline.com"
+      }
+    }
+  },
   "flutter": {
     "platforms": {
       "android": {
         "default": {
-          "projectId": "mechaline-d614f",
-          "appId": "1:757552937980:android:569c51e1e58170b9c5d079",
+          "projectId": "mechaline-25192",
+          "appId": "1:648317481380:android:fd1515ae66d3b22ac11131",
           "fileOutput": "android/app/google-services.json"
         }
       },
       "dart": {
         "lib/firebase_options.dart": {
-          "projectId": "mechaline-d614f",
+          "projectId": "mechaline-25192",
           "configurations": {
-            "android": "1:757552937980:android:569c51e1e58170b9c5d079"
+            "android": "1:648317481380:android:fd1515ae66d3b22ac11131"
           }
         }
       }
