@@ -430,7 +430,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                   isDarkMode,
                   trailing: Switch(
                     value: _notificationsEnabled,
-                    activeThumbColor: AppColors.success,
+                    activeColor: AppColors.success,
                     onChanged: (value) {
                       setState(() => _notificationsEnabled = value);
                       _saveProfile();
@@ -444,7 +444,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                   isDarkMode,
                   trailing: Switch(
                     value: isDarkMode,
-                    activeThumbColor: AppColors.success,
+                    activeColor: AppColors.success,
                     onChanged: (value) => themeProvider.toggleTheme(),
                   ),
                 ),

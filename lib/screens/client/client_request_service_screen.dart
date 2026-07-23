@@ -526,7 +526,7 @@ class _ClientRequestServiceScreenState
                         ),
                         Switch(
                           value: _needsCargo,
-                          activeThumbColor: AppColors.primary,
+                          activeColor: AppColors.primary,
                           onChanged: (value) {
                             setState(() => _needsCargo = value);
                           },

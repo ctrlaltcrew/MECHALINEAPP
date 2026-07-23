@@ -14,6 +14,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "648317481380-q86m7629303accq5e2fong8odlvd6tl9.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.mechaline.mcp",
+            "certificate_hash": "4b835f3a60dc896ca1dc3802c87048359c243ace"
+          }
+        },
+        {
           "client_id": "648317481380-sj6fqi1g4nq8gnqc3tppuuog095cd3ho.apps.googleusercontent.com",
           "client_type": 3
         }

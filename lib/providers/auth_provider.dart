@@ -451,10 +451,12 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  /// Complete Google Sign-In registration with user type
+  /// Complete Google Sign-In registration with user type, optional password, and optional cnic
   Future<bool> completeGoogleSignUp({
     required String userType,
     String? phone,
+    String? password,
+    String? cnic,
   }) async {
     try {
       _isLoading = true;
@@ -464,12 +466,21 @@ class AuthProvider extends ChangeNotifier {
       final user = _auth.currentUser;
       if (user == null) throw Exception('No user found');
 
+      if (password != null && password.trim().isNotEmpty) {
+        try {
+          await user.updatePassword(password.trim());
+        } catch (pwErr) {
+          print('Error setting password for Google account: $pwErr');
+        }
+      }
+
       final profileData = {
         'id': user.uid,
         'name': user.displayName ?? '',
         'email': user.email ?? '',
         'phone': phone ?? '',
         'user_type': userType,
+        'cnic': cnic ?? '',
         'profile_image': user.photoURL,
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),

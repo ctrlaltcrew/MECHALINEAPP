@@ -36,13 +36,79 @@ Added a "Chats" tab at index 2 in the mechanic bottom navigation.
 
 ## Setup Instructions
 
-### Step 1: Update Firestore Security Rules
+### Step 1: Update Firestore Security Rules (Fixes `[cloud_firestore/permission-denied]`)
 
 1. Open [Firebase Console](https://console.firebase.google.com/)
-2. Select your **MechaLine** project
+2. Select your **MechaLine** (`mechaline-25192`) project
 3. Go to **Firestore Database** → **Rules** tab
-4. Copy the rules from `firestore.rules` in your project
-5. Click **Publish**
+4. Replace all text in the editor with the following complete rule set:
+
+```javascript
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Users collection - users can read all, write only their own
+    match /users/{userId} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null && request.auth.uid == userId;
+    }
+    
+    // Service requests - authenticated users can create, read all, update/delete own or assigned
+    match /serviceRequests/{requestId} {
+      allow read, create: if request.auth != null;
+      
+      allow update: if request.auth != null && (
+        resource.data.client_id == request.auth.uid || 
+        resource.data.mechanic_id == request.auth.uid ||
+        (resource.data.status == 'pending' && request.resource.data.mechanic_id == request.auth.uid)
+      );
+      
+      allow delete: if request.auth != null && (
+        resource.data.client_id == request.auth.uid || 
+        resource.data.mechanic_id == request.auth.uid
+      );
+      
+      match /messages/{messageId} {
+        allow read, write: if request.auth != null;
+      }
+    }
+    
+    // Chats collection with participants array & list permission
+    match /chats/{chatId} {
+      allow list: if request.auth != null;
+      allow get: if request.auth != null && request.auth.uid in resource.data.participants;
+      allow create: if request.auth != null && request.auth.uid in request.resource.data.participants;
+      allow update: if request.auth != null && request.auth.uid in resource.data.participants;
+      
+      match /messages/{messageId} {
+        allow read, write: if request.auth != null && 
+          request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants;
+      }
+    }
+    
+    // Reviews collection
+    match /reviews/{reviewId} {
+      allow read, create, update, delete: if request.auth != null;
+    }
+    
+    // Fares collection
+    match /fares/{fareId} {
+      allow list: if request.auth != null;
+      allow get, create, update, delete: if request.auth != null;
+    }
+    
+    // Payments collection
+    match /payments/{paymentId} {
+      allow list, get, create, update, delete: if request.auth != null;
+    }
+  }
+}
+```
+
+5. Click **Publish** at the top right.
+
+---
 
 ### Step 2: Create Composite Index (IMPORTANT!)
 

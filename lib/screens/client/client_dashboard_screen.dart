@@ -62,6 +62,11 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
 
       // Load mechanics on map
       _loadNearbyMechanics();
+
+      // Check for mandatory profile fields
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _checkProfileRequirements();
+      });
     }
   }
 
@@ -948,6 +953,88 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
         );
       }
     }
+  }
+
+  Future<void> _checkProfileRequirements() async {
+    final authProvider = Provider.of<AuthProvider>(context, listen: false);
+    final profile = authProvider.userProfile;
+    if (profile == null) return;
+
+    final phone = profile['phone'] as String?;
+    if (phone == null || phone.trim().isEmpty) {
+      _showMandatoryPhoneDialog();
+    }
+  }
+
+  void _showMandatoryPhoneDialog() {
+    final phoneController = TextEditingController();
+    String? errorMessage;
+    bool isLoading = false;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: const Text('Phone Number Required'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'To continue using MechaLine, a valid phone number is required for your account.',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: phoneController,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(
+                  labelText: 'Phone Number',
+                  border: OutlineInputBorder(),
+                  prefixIcon: Icon(Icons.phone),
+                ),
+              ),
+              if (isLoading) ...[
+                const SizedBox(height: 12),
+                const CircularProgressIndicator(),
+              ] else if (errorMessage != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  errorMessage!,
+                  style: const TextStyle(color: Colors.red, fontSize: 12),
+                ),
+              ]
+            ],
+          ),
+          actions: [
+            ElevatedButton(
+              onPressed: isLoading ? null : () async {
+                final phoneVal = phoneController.text.trim();
+                if (phoneVal.isEmpty) {
+                  setState(() => errorMessage = 'Phone number is required');
+                  return;
+                }
+                setState(() {
+                  isLoading = true;
+                  errorMessage = null;
+                });
+                final authProvider = context.read<AuthProvider>();
+                try {
+                  await authProvider.updateProfile({'phone': phoneVal});
+                  if (context.mounted) Navigator.pop(context);
+                } catch (e) {
+                  setState(() {
+                    isLoading = false;
+                    errorMessage = e.toString();
+                  });
+                }
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   // Dark mode map style

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/screens/auth/login_screen.dart';
 import 'package:mechaline/screens/client/client_dashboard_screen.dart';
@@ -97,6 +98,53 @@ class _RegisterScreenState extends State<RegisterScreen> {
         }
       }
 
+      if (_userType == AppConstants.userTypeMechanic) {
+        final cnicVal = _cnicController.text.trim().replaceAll('-', '');
+        if (cnicVal.isEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Please enter your CNIC'),
+              backgroundColor: AppColors.error,
+            ),
+          );
+          return;
+        }
+        if (cnicVal.length != 13 || int.tryParse(cnicVal) == null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('CNIC must be exactly 13 digits'),
+              backgroundColor: AppColors.error,
+            ),
+          );
+          return;
+        }
+
+        // Verify CNIC uniqueness
+        try {
+          final query = await FirebaseFirestore.instance
+              .collection('users')
+              .where('cnic', isEqualTo: cnicVal)
+              .get();
+          if (query.docs.isNotEmpty) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('This CNIC is already registered to another user'),
+                backgroundColor: AppColors.error,
+              ),
+            );
+            return;
+          }
+        } catch (e) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Error validating CNIC: $e'),
+              backgroundColor: AppColors.error,
+            ),
+          );
+          return;
+        }
+      }
+
       if (!_agreeToTerms) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -162,28 +210,68 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
 
     if (result['isNewUser'] == true) {
-      // New user - complete profile with selected user type
-      final success = await authProvider.completeGoogleSignUp(
-        userType: _userType,
-      );
+      final phone = _phoneController.text.trim();
+      final password = _passwordController.text.trim();
+      final cnic = _cnicController.text.trim().replaceAll('-', '');
 
-      if (!mounted) return;
+      final isPhoneMissing = phone.isEmpty;
+      final isCnicMissing = _userType == AppConstants.userTypeMechanic && cnic.isEmpty;
 
-      if (success) {
-        if (_userType == AppConstants.userTypeClient) {
-          Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const ClientDashboardScreen()),
-          );
+      if (isPhoneMissing || isCnicMissing) {
+        _showCompleteProfileDialog(result);
+      } else {
+        // If they provided a CNIC, verify uniqueness first
+        if (_userType == AppConstants.userTypeMechanic) {
+          if (cnic.length != 13 || int.tryParse(cnic) == null) {
+            _showCompleteProfileDialog(result);
+            return;
+          }
+          try {
+            final query = await FirebaseFirestore.instance
+                .collection('users')
+                .where('cnic', isEqualTo: cnic)
+                .get();
+            if (query.docs.isNotEmpty) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('This CNIC is already registered to another user'),
+                  backgroundColor: AppColors.error,
+                ),
+              );
+              _showCompleteProfileDialog(result);
+              return;
+            }
+          } catch (_) {
+            _showCompleteProfileDialog(result);
+            return;
+          }
+        }
+
+        final success = await authProvider.completeGoogleSignUp(
+          userType: _userType,
+          phone: phone,
+          password: password.isNotEmpty ? password : null,
+          cnic: _userType == AppConstants.userTypeMechanic ? cnic : null,
+        );
+
+        if (!mounted) return;
+
+        if (success) {
+          if (_userType == AppConstants.userTypeClient) {
+            Navigator.of(context).pushReplacement(
+              MaterialPageRoute(builder: (_) => const ClientDashboardScreen()),
+            );
+          } else {
+            Navigator.of(context).pushReplacement(
+              MaterialPageRoute(builder: (_) => const MechanicDashboardScreen()),
+            );
+          }
         } else {
-          Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const MechanicDashboardScreen()),
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+                content: Text(authProvider.error ?? 'Failed to complete signup')),
           );
         }
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text(authProvider.error ?? 'Failed to complete signup')),
-        );
       }
     } else {
       // Existing user - navigate to dashboard
@@ -198,6 +286,186 @@ class _RegisterScreenState extends State<RegisterScreen> {
         );
       }
     }
+  }
+
+  void _showCompleteProfileDialog(Map<String, dynamic> userData) {
+    final passwordController = TextEditingController(text: _passwordController.text);
+    final phoneController = TextEditingController(text: _phoneController.text);
+    final cnicController = TextEditingController(text: _cnicController.text);
+    bool obscurePassword = true;
+    String? errorMessage;
+    bool isLoading = false;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: const Text('Complete Your Profile'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Welcome ${userData['name']}!\n\nPlease enter your details to complete registration:',
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: phoneController,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: 'Phone Number',
+                    hintText: 'Enter your phone number',
+                    border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.phone_outlined),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                if (_userType == AppConstants.userTypeMechanic) ...[
+                  TextField(
+                    controller: cnicController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: '13-Digit CNIC',
+                      hintText: 'Enter CNIC without dashes',
+                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.credit_card),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                TextField(
+                  controller: passwordController,
+                  obscureText: obscurePassword,
+                  decoration: InputDecoration(
+                    labelText: 'Set Password (Optional)',
+                    hintText: 'Create a password for email login',
+                    border: const OutlineInputBorder(),
+                    prefixIcon: const Icon(Icons.lock_outline),
+                    suffixIcon: IconButton(
+                      icon: Icon(
+                        obscurePassword ? Icons.visibility_off : Icons.visibility,
+                      ),
+                      onPressed: () {
+                        setState(() => obscurePassword = !obscurePassword);
+                      },
+                    ),
+                  ),
+                ),
+                if (isLoading) ...[
+                  const SizedBox(height: 12),
+                  const CircularProgressIndicator(),
+                ] else if (errorMessage != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    errorMessage!,
+                    style: const TextStyle(color: Colors.red, fontSize: 12),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: isLoading ? null : () async {
+                await context.read<AuthProvider>().logout();
+                if (mounted) Navigator.pop(context);
+              },
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: isLoading ? null : () async {
+                final phone = phoneController.text.trim();
+                final password = passwordController.text.trim();
+                final cnic = cnicController.text.trim().replaceAll('-', '');
+
+                if (phone.isEmpty) {
+                  setState(() {
+                    errorMessage = 'Phone number is required';
+                  });
+                  return;
+                }
+
+                if (_userType == AppConstants.userTypeMechanic) {
+                  if (cnic.isEmpty) {
+                    setState(() {
+                      errorMessage = 'CNIC is required';
+                    });
+                    return;
+                  }
+                  if (cnic.length != 13 || int.tryParse(cnic) == null) {
+                    setState(() {
+                      errorMessage = 'CNIC must be exactly 13 digits';
+                    });
+                    return;
+                  }
+
+                  // Verify CNIC uniqueness
+                  setState(() {
+                    isLoading = true;
+                    errorMessage = null;
+                  });
+
+                  try {
+                    final query = await FirebaseFirestore.instance
+                        .collection('users')
+                        .where('cnic', isEqualTo: cnic)
+                        .get();
+                    if (query.docs.isNotEmpty) {
+                      setState(() {
+                        isLoading = false;
+                        errorMessage = 'This CNIC is already registered to another user';
+                      });
+                      return;
+                    }
+                  } catch (e) {
+                    setState(() {
+                      isLoading = false;
+                      errorMessage = 'Error checking CNIC: $e';
+                    });
+                    return;
+                  }
+                }
+
+                Navigator.pop(context);
+                final authProvider = context.read<AuthProvider>();
+                final success = await authProvider.completeGoogleSignUp(
+                  userType: _userType,
+                  phone: phone,
+                  password: password.isNotEmpty ? password : null,
+                  cnic: _userType == AppConstants.userTypeMechanic ? cnic : null,
+                );
+
+                if (!mounted) return;
+
+                if (success) {
+                  if (_userType == AppConstants.userTypeClient) {
+                    Navigator.of(context).pushReplacement(
+                      MaterialPageRoute(
+                          builder: (_) => const ClientDashboardScreen()),
+                    );
+                  } else {
+                    Navigator.of(context).pushReplacement(
+                      MaterialPageRoute(
+                          builder: (_) => const MechanicDashboardScreen()),
+                    );
+                  }
+                } else {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                        content: Text(authProvider.error ??
+                            'Failed to complete profile')),
+                  );
+                }
+              },
+              child: const Text('Submit'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildUserTypeCard({

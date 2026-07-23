@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/screens/auth/register_screen.dart';
 import 'package:mechaline/screens/client/client_dashboard_screen.dart';
@@ -337,43 +338,106 @@ class _LoginScreenState extends State<LoginScreen> {
 
   void _showUserTypeDialog(Map<String, dynamic> userData) {
     String selectedType = AppConstants.userTypeClient;
+    final passwordController = TextEditingController();
+    final phoneController = TextEditingController();
+    final cnicController = TextEditingController();
+    bool obscurePassword = true;
+    String? errorMessage;
+    bool isLoading = false;
+
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
           title: const Text('Complete Your Profile'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                'Welcome ${userData['name']}!\\n\\nPlease select your account type:',
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 24),
-              RadioListTile<String>(
-                title: const Text('Client'),
-                subtitle: const Text('I need mechanic services'),
-                value: AppConstants.userTypeClient,
-                groupValue: selectedType,
-                onChanged: (value) {
-                  setState(() => selectedType = value!);
-                },
-              ),
-              RadioListTile<String>(
-                title: const Text('Mechanic'),
-                subtitle: const Text('I provide mechanic services'),
-                value: AppConstants.userTypeMechanic,
-                groupValue: selectedType,
-                onChanged: (value) {
-                  setState(() => selectedType = value!);
-                },
-              ),
-            ],
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Welcome ${userData['name']}!\n\nPlease complete your account details to register:',
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                RadioListTile<String>(
+                  title: const Text('User (Normal User)'),
+                  subtitle: const Text('I need mechanic services'),
+                  value: AppConstants.userTypeClient,
+                  groupValue: selectedType,
+                  onChanged: (value) {
+                    setState(() => selectedType = value!);
+                  },
+                ),
+                RadioListTile<String>(
+                  title: const Text('Mechanic'),
+                  subtitle: const Text('I provide mechanic services'),
+                  value: AppConstants.userTypeMechanic,
+                  groupValue: selectedType,
+                  onChanged: (value) {
+                    setState(() => selectedType = value!);
+                  },
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: passwordController,
+                  obscureText: obscurePassword,
+                  decoration: InputDecoration(
+                    labelText: 'Set Password (Optional)',
+                    hintText: 'Create a password for email login',
+                    border: const OutlineInputBorder(),
+                    prefixIcon: const Icon(Icons.lock_outline),
+                    suffixIcon: IconButton(
+                      icon: Icon(
+                        obscurePassword ? Icons.visibility_off : Icons.visibility,
+                      ),
+                      onPressed: () {
+                        setState(() => obscurePassword = !obscurePassword);
+                      },
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: phoneController,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: 'Phone Number',
+                    hintText: 'Enter your phone number',
+                    border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.phone_outlined),
+                  ),
+                ),
+                if (selectedType == AppConstants.userTypeMechanic) ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: cnicController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: '13-Digit CNIC',
+                      hintText: 'Enter CNIC without dashes',
+                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.credit_card),
+                    ),
+                  ),
+                ],
+                if (isLoading) ...[
+                  const SizedBox(height: 12),
+                  const CircularProgressIndicator(),
+                ] else if (errorMessage != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    errorMessage!,
+                    style: const TextStyle(color: Colors.red, fontSize: 12),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ],
+            ),
           ),
           actions: [
             TextButton(
-              onPressed: () async {
+              onPressed: isLoading ? null : () async {
                 // Sign out and close dialog
                 await context.read<AuthProvider>().logout();
                 if (mounted) Navigator.pop(context);
@@ -381,11 +445,66 @@ class _LoginScreenState extends State<LoginScreen> {
               child: const Text('Cancel'),
             ),
             ElevatedButton(
-              onPressed: () async {
+              onPressed: isLoading ? null : () async {
+                final phone = phoneController.text.trim();
+                final password = passwordController.text.trim();
+                final cnic = cnicController.text.trim().replaceAll('-', '');
+
+                if (phone.isEmpty) {
+                  setState(() {
+                    errorMessage = 'Phone number is required';
+                  });
+                  return;
+                }
+
+                if (selectedType == AppConstants.userTypeMechanic) {
+                  if (cnic.isEmpty) {
+                    setState(() {
+                      errorMessage = 'CNIC is required';
+                    });
+                    return;
+                  }
+                  if (cnic.length != 13 || int.tryParse(cnic) == null) {
+                    setState(() {
+                      errorMessage = 'CNIC must be exactly 13 digits';
+                    });
+                    return;
+                  }
+
+                  // Verify CNIC uniqueness
+                  setState(() {
+                    isLoading = true;
+                    errorMessage = null;
+                  });
+
+                  try {
+                    final query = await FirebaseFirestore.instance
+                        .collection('users')
+                        .where('cnic', isEqualTo: cnic)
+                        .get();
+                    if (query.docs.isNotEmpty) {
+                      setState(() {
+                        isLoading = false;
+                        errorMessage = 'This CNIC is already registered to another user';
+                      });
+                      return;
+                    }
+                  } catch (e) {
+                    setState(() {
+                      isLoading = false;
+                      errorMessage = 'Error checking CNIC: $e';
+                    });
+                    return;
+                  }
+                }
+
                 Navigator.pop(context);
                 final authProvider = context.read<AuthProvider>();
                 final success = await authProvider.completeGoogleSignUp(
                   userType: selectedType,
+                  phone: phone,
+                  password: password.isNotEmpty ? password : null,
+                  cnic: selectedType == AppConstants.userTypeMechanic ? cnic : null,
                 );
 
                 if (!mounted) return;
@@ -397,7 +516,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       MaterialPageRoute(
                           builder: (_) => const ClientDashboardScreen()),
                     );
-                  } else {
+                  } else if (selectedType == AppConstants.userTypeMechanic) {
                     Navigator.pushReplacement(
                       context,
                       MaterialPageRoute(
@@ -407,15 +526,15 @@ class _LoginScreenState extends State<LoginScreen> {
                 } else {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                        content: Text(
-                            authProvider.error ?? 'Failed to complete signup')),
+                        content: Text(authProvider.error ??
+                            'Failed to complete profile')),
                   );
                 }
               },
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.primary,
               ),
-              child: const Text('Continue'),
+              child: const Text('Submit'),
             ),
           ],
         ),

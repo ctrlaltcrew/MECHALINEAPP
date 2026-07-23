@@ -41,6 +41,11 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
     _loadActiveRequests();
     // Start listening for nearby job notifications
     NotificationService().startListeningForNearbyJobs();
+
+    // Check for mandatory profile fields
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkProfileRequirements();
+    });
   }
 
   Future<void> _loadActiveRequests() async {
@@ -410,6 +415,165 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
       debugPrint('Error fetching client details: $e');
       return null;
     }
+  }
+
+  Future<void> _checkProfileRequirements() async {
+    final authProvider = Provider.of<AuthProvider>(context, listen: false);
+    final profile = authProvider.userProfile;
+    if (profile == null) return;
+
+    final phone = profile['phone'] as String?;
+    final cnic = profile['cnic'] as String?;
+
+    final isPhoneMissing = phone == null || phone.trim().isEmpty;
+    final isCnicMissing = cnic == null || cnic.trim().isEmpty;
+
+    if (isPhoneMissing || isCnicMissing) {
+      _showMandatoryDetailsDialog(
+        isPhoneMissing: isPhoneMissing,
+        isCnicMissing: isCnicMissing,
+      );
+    }
+  }
+
+  void _showMandatoryDetailsDialog({
+    required bool isPhoneMissing,
+    required bool isCnicMissing,
+  }) {
+    final phoneController = TextEditingController();
+    final cnicController = TextEditingController();
+    String? errorMessage;
+    bool isLoading = false;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: const Text('Required Account Details'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'To continue providing services, please complete the following required profile details:',
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                if (isPhoneMissing) ...[
+                  TextField(
+                    controller: phoneController,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(
+                      labelText: 'Phone Number',
+                      hintText: 'Enter your phone number',
+                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.phone),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                if (isCnicMissing) ...[
+                  TextField(
+                    controller: cnicController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: '13-Digit CNIC',
+                      hintText: 'Enter 13 digit CNIC without dashes',
+                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.credit_card),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                if (isLoading)
+                  const CircularProgressIndicator()
+                else if (errorMessage != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    errorMessage!,
+                    style: const TextStyle(color: Colors.red, fontSize: 12),
+                    textAlign: TextAlign.center,
+                  ),
+                ]
+              ],
+            ),
+          ),
+          actions: [
+            ElevatedButton(
+              onPressed: isLoading
+                  ? null
+                  : () async {
+                      final phoneVal = phoneController.text.trim();
+                      final cnicVal = cnicController.text.trim().replaceAll('-', '');
+
+                      if (isPhoneMissing && phoneVal.isEmpty) {
+                        setState(() => errorMessage = 'Phone number is required');
+                        return;
+                      }
+
+                      if (isCnicMissing) {
+                        if (cnicVal.isEmpty) {
+                          setState(() => errorMessage = 'CNIC is required');
+                          return;
+                        }
+                        if (cnicVal.length != 13 || int.tryParse(cnicVal) == null) {
+                          setState(() => errorMessage = 'CNIC must be exactly 13 digits');
+                          return;
+                        }
+
+                        // Check uniqueness
+                        setState(() {
+                          isLoading = true;
+                          errorMessage = null;
+                        });
+
+                        try {
+                          final query = await FirebaseFirestore.instance
+                              .collection('users')
+                              .where('cnic', isEqualTo: cnicVal)
+                              .get();
+
+                          final currentUid = Provider.of<AuthProvider>(context, listen: false).firebaseUser?.uid;
+                          final cnicExists = query.docs.any((doc) => doc.id != currentUid);
+
+                          if (cnicExists) {
+                            setState(() {
+                              isLoading = false;
+                              errorMessage = 'This CNIC is already registered to another user';
+                            });
+                            return;
+                          }
+                        } catch (e) {
+                          setState(() {
+                            isLoading = false;
+                            errorMessage = 'Error validating CNIC: $e';
+                          });
+                          return;
+                        }
+                      }
+
+                      final authProvider = context.read<AuthProvider>();
+                      try {
+                        final updates = <String, dynamic>{};
+                        if (isPhoneMissing) updates['phone'] = phoneVal;
+                        if (isCnicMissing) updates['cnic'] = cnicVal;
+
+                        await authProvider.updateProfile(updates);
+                        if (context.mounted) Navigator.pop(context);
+                      } catch (e) {
+                        setState(() {
+                          isLoading = false;
+                          errorMessage = e.toString();
+                        });
+                      }
+                    },
+              child: const Text('Submit'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   // Dark mode map style (replace with actual JSON if needed)

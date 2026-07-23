@@ -503,7 +503,7 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
             subtitle: _isAvailable ? 'Currently active' : 'Currently offline',
             trailing: Switch(
               value: _isAvailable,
-              activeThumbColor: AppColors.success,
+              activeColor: AppColors.success,
               activeTrackColor: AppColors.success.withOpacity(0.5),
               onChanged: (value) {
                 setState(() => _isAvailable = value);
@@ -518,7 +518,7 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
             subtitle: _offersCargo ? 'Enabled' : 'Disabled',
             trailing: Switch(
               value: _offersCargo,
-              activeThumbColor: AppColors.success,
+              activeColor: AppColors.success,
               activeTrackColor: AppColors.success.withOpacity(0.5),
               onChanged: (value) {
                 setState(() => _offersCargo = value);
@@ -533,7 +533,7 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
             subtitle: _notificationsEnabled ? 'Enabled' : 'Disabled',
             trailing: Switch(
               value: _notificationsEnabled,
-              activeThumbColor: AppColors.success,
+              activeColor: AppColors.success,
               activeTrackColor: AppColors.success.withOpacity(0.5),
               onChanged: (value) {
                 setState(() => _notificationsEnabled = value);
@@ -549,7 +549,7 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
             icon: isDarkMode ? Icons.dark_mode : Icons.light_mode,
             trailing: Switch(
               value: isDarkMode,
-              activeThumbColor: AppColors.success,
+              activeColor: AppColors.success,
               activeTrackColor: AppColors.success.withOpacity(0.5),
               onChanged: (value) => themeProvider.toggleTheme(),
             ),
