@@ -957,7 +957,10 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
 
   Future<void> _checkProfileRequirements() async {
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final profile = authProvider.userProfile;
+    var profile = authProvider.userProfile;
+    if (profile == null) {
+      profile = await authProvider.fetchUserProfile();
+    }
     if (profile == null) return;
 
     final phone = profile['phone'] as String?;

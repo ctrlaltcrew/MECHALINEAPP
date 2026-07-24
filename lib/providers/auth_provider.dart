@@ -271,11 +271,23 @@ class AuthProvider extends ChangeNotifier {
           return null;
         }
 
+        // Cache user profile in memory
+        _userProfile = data;
+
         // Check snake_case field (actual Firestore schema)
-        final userType = data['user_type'] as String?;
+        var userType = data['user_type'] as String?;
         if (userType == null) {
-          debugPrint('getUserType: user_type field is null or missing');
-          return null;
+          debugPrint('getUserType: user_type field is null or missing. Defaulting to client.');
+          userType = 'client';
+          try {
+            await _firestore
+                .collection('users')
+                .doc(firebaseUser!.uid)
+                .update({'user_type': 'client'});
+            _userProfile?['user_type'] = 'client';
+          } catch (e) {
+            debugPrint('Failed to update missing user_type to client: $e');
+          }
         }
 
         debugPrint('getUserType: Successfully retrieved user_type=$userType');
@@ -306,6 +318,22 @@ class AuthProvider extends ChangeNotifier {
         }
         return null;
       }
+    }
+    return null;
+  }
+
+  /// FETCH USER PROFILE
+  Future<Map<String, dynamic>?> fetchUserProfile() async {
+    if (firebaseUser == null) return null;
+    try {
+      final doc = await _firestore.collection('users').doc(firebaseUser!.uid).get();
+      if (doc.exists) {
+        _userProfile = doc.data();
+        notifyListeners();
+        return _userProfile;
+      }
+    } catch (e) {
+      debugPrint('Error fetching user profile: $e');
     }
     return null;
   }
