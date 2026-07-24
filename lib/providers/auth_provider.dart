@@ -203,7 +203,12 @@ class AuthProvider extends ChangeNotifier {
   Future<void> logout() async {
     _userProfile = null; // Clear cached profile
     _error = null; // Clear any errors
-    await _auth.signOut();
+    try {
+      await _auth.signOut();
+      await _googleSignIn.signOut();
+    } catch (e) {
+      debugPrint('Logout error: $e');
+    }
     notifyListeners();
   }
 
@@ -419,6 +424,13 @@ class AuthProvider extends ChangeNotifier {
       _isLoading = true;
       _error = null;
       notifyListeners();
+
+      // Clear last used Google account to force account chooser
+      try {
+        await _googleSignIn.signOut();
+      } catch (e) {
+        debugPrint('Google Sign-In: SignOut error before signin: $e');
+      }
 
       // Trigger Google Sign-In flow
       final GoogleSignInAccount? googleUser = await _googleSignIn.signIn();
