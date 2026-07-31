@@ -8,6 +8,7 @@ import 'package:mechaline/screens/client/client_dashboard_screen.dart';
 import 'package:mechaline/screens/mechanic/mechanic_dashboard_screen.dart';
 import 'package:mechaline/utils/constants.dart';
 import 'package:mechaline/widgets/custom_text_field.dart';
+import 'package:mechaline/services/location_service.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -98,53 +99,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
         }
       }
 
-      if (_userType == AppConstants.userTypeMechanic) {
-        final cnicVal = _cnicController.text.trim().replaceAll('-', '');
-        if (cnicVal.isEmpty) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Please enter your CNIC'),
-              backgroundColor: AppColors.error,
-            ),
-          );
-          return;
-        }
-        if (cnicVal.length != 13 || int.tryParse(cnicVal) == null) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('CNIC must be exactly 13 digits'),
-              backgroundColor: AppColors.error,
-            ),
-          );
-          return;
-        }
-
-        // Verify CNIC uniqueness
-        try {
-          final query = await FirebaseFirestore.instance
-              .collection('users')
-              .where('cnic', isEqualTo: cnicVal)
-              .get();
-          if (query.docs.isNotEmpty) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('This CNIC is already registered to another user'),
-                backgroundColor: AppColors.error,
-              ),
-            );
-            return;
-          }
-        } catch (e) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Error validating CNIC: $e'),
-              backgroundColor: AppColors.error,
-            ),
-          );
-          return;
-        }
-      }
-
       if (!_agreeToTerms) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -168,15 +122,34 @@ class _RegisterScreenState extends State<RegisterScreen> {
       if (success && mounted) {
         // If mechanic, update additional profile fields
         if (_userType == AppConstants.userTypeMechanic) {
+          Map<String, dynamic>? locationMap;
+          try {
+            final locData = await LocationService().getCurrentLocation();
+            if (locData.latitude != null && locData.longitude != null) {
+              locationMap = {
+                'lat': locData.latitude!,
+                'lng': locData.longitude!,
+                'latitude': locData.latitude!,
+                'longitude': locData.longitude!,
+                'updated_at': FieldValue.serverTimestamp(),
+              };
+            }
+          } catch (e) {
+            debugPrint('Location fetch at registration failed: $e');
+          }
+
           await authProvider.updateProfile({
             'shop_name': _shopNameController.text.trim(),
             'experience_years':
                 int.tryParse(_experienceController.text.trim()) ?? 0,
             'license_number': _licenseController.text.trim(),
             'address': _addressController.text.trim(),
-            'cnic': _cnicController.text.trim(),
+            if (_cnicController.text.trim().isNotEmpty)
+              'cnic': _cnicController.text.trim(),
             'skills': _selectedSkills,
             'is_available': true,
+            'approval_status': 'approved',
+            if (locationMap != null) 'location': locationMap,
           });
         }
 
@@ -214,45 +187,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
       final password = _passwordController.text.trim();
       final cnic = _cnicController.text.trim().replaceAll('-', '');
 
-      final isPhoneMissing = phone.isEmpty;
-      final isCnicMissing = _userType == AppConstants.userTypeMechanic && cnic.isEmpty;
-
-      if (isPhoneMissing || isCnicMissing) {
+      if (phone.isEmpty) {
         _showCompleteProfileDialog(result);
       } else {
-        // If they provided a CNIC, verify uniqueness first
-        if (_userType == AppConstants.userTypeMechanic) {
-          if (cnic.length != 13 || int.tryParse(cnic) == null) {
-            _showCompleteProfileDialog(result);
-            return;
-          }
-          try {
-            final query = await FirebaseFirestore.instance
-                .collection('users')
-                .where('cnic', isEqualTo: cnic)
-                .get();
-            if (query.docs.isNotEmpty) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('This CNIC is already registered to another user'),
-                  backgroundColor: AppColors.error,
-                ),
-              );
-              _showCompleteProfileDialog(result);
-              return;
-            }
-          } catch (_) {
-            _showCompleteProfileDialog(result);
-            return;
-          }
-        }
-
         final success = await authProvider.completeGoogleSignUp(
           userType: _userType,
           phone: phone,
           password: password.isNotEmpty ? password : null,
-          cnic: _userType == AppConstants.userTypeMechanic ? cnic : null,
+          cnic: cnic.isNotEmpty ? cnic : null,
         );
+
+        if (_userType == AppConstants.userTypeMechanic) {
+          await authProvider.updateProfile({'approval_status': 'approved'});
+        }
 
         if (!mounted) return;
 
@@ -327,7 +274,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     controller: cnicController,
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
-                      labelText: '13-Digit CNIC',
+                      labelText: 'CNIC Number (Optional)',
                       hintText: 'Enter CNIC without dashes',
                       border: OutlineInputBorder(),
                       prefixIcon: Icon(Icons.credit_card),
@@ -388,55 +335,18 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   return;
                 }
 
-                if (_userType == AppConstants.userTypeMechanic) {
-                  if (cnic.isEmpty) {
-                    setState(() {
-                      errorMessage = 'CNIC is required';
-                    });
-                    return;
-                  }
-                  if (cnic.length != 13 || int.tryParse(cnic) == null) {
-                    setState(() {
-                      errorMessage = 'CNIC must be exactly 13 digits';
-                    });
-                    return;
-                  }
-
-                  // Verify CNIC uniqueness
-                  setState(() {
-                    isLoading = true;
-                    errorMessage = null;
-                  });
-
-                  try {
-                    final query = await FirebaseFirestore.instance
-                        .collection('users')
-                        .where('cnic', isEqualTo: cnic)
-                        .get();
-                    if (query.docs.isNotEmpty) {
-                      setState(() {
-                        isLoading = false;
-                        errorMessage = 'This CNIC is already registered to another user';
-                      });
-                      return;
-                    }
-                  } catch (e) {
-                    setState(() {
-                      isLoading = false;
-                      errorMessage = 'Error checking CNIC: $e';
-                    });
-                    return;
-                  }
-                }
-
                 Navigator.pop(context);
                 final authProvider = context.read<AuthProvider>();
                 final success = await authProvider.completeGoogleSignUp(
                   userType: _userType,
                   phone: phone,
                   password: password.isNotEmpty ? password : null,
-                  cnic: _userType == AppConstants.userTypeMechanic ? cnic : null,
+                  cnic: cnic.isNotEmpty ? cnic : null,
                 );
+
+                if (_userType == AppConstants.userTypeMechanic) {
+                  await authProvider.updateProfile({'approval_status': 'approved'});
+                }
 
                 if (!mounted) return;
 

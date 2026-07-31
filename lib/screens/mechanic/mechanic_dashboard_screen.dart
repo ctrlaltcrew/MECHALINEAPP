@@ -64,15 +64,20 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
         return;
       }
 
-      // No active jobs, so fetch nearby pending requests
+      // Sync location to Firestore so mechanic is discoverable nearby
       final position = await _locationService.getCurrentLocation();
       final latitude = position.latitude ?? 0.0;
       final longitude = position.longitude ?? 0.0;
 
+      if (latitude != 0.0 && longitude != 0.0) {
+        _locationService.updateUserLocation(
+            latitude: latitude, longitude: longitude);
+      }
+
       final requests = await _serviceRequestService.getNearbyServiceRequests(
         latitude: latitude,
         longitude: longitude,
-        radiusKm: 10.0,
+        radiusKm: 30.0,
       );
 
       setState(() {
@@ -223,8 +228,74 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
   }
 
   Widget _buildAvailableJobsView() {
+    final authProvider = Provider.of<AuthProvider>(context);
     final themeProvider = Provider.of<ThemeProvider>(context);
     final isDarkMode = themeProvider.isDarkMode;
+
+    final profile = authProvider.userProfile;
+    final approvalStatus = profile?['approval_status'] ?? 'approved';
+    final isPending = approvalStatus == 'pending';
+
+    if (isPending) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24.0),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: AppColors.warning.withOpacity(0.15),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.hourglass_top_rounded,
+                  size: 64,
+                  color: AppColors.warning,
+                ),
+              ),
+              const SizedBox(height: 20),
+              Text(
+                'Account Pending Approval',
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                  color: isDarkMode ? Colors.white : Colors.black87,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Your mechanic profile is currently pending admin verification. You will be able to view and accept customer requests within 30km once approved by an admin.',
+                style: TextStyle(
+                  fontSize: 14,
+                  color: isDarkMode ? Colors.white70 : Colors.black54,
+                  height: 1.4,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 24),
+              ElevatedButton.icon(
+                onPressed: () {
+                  setState(() => _currentIndex = 4); // Switch to Profile tab
+                },
+                icon: const Icon(Icons.person, color: Colors.white),
+                label: const Text('View Profile & Status'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
     if (_isLoading)
       return const Center(
@@ -244,7 +315,7 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
                     fontWeight: FontWeight.bold,
                     color: isDarkMode ? Colors.white70 : Colors.black54)),
             const SizedBox(height: 8),
-            Text('Check back later for new service requests',
+            Text('Check back later for new service requests within 30km',
                 style: TextStyle(
                     fontSize: 14,
                     color: isDarkMode ? Colors.white60 : Colors.black45),
@@ -426,25 +497,15 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
     if (profile == null) return;
 
     final phone = profile['phone'] as String?;
-    final cnic = profile['cnic'] as String?;
-
     final isPhoneMissing = phone == null || phone.trim().isEmpty;
-    final isCnicMissing = cnic == null || cnic.trim().isEmpty;
 
-    if (isPhoneMissing || isCnicMissing) {
-      _showMandatoryDetailsDialog(
-        isPhoneMissing: isPhoneMissing,
-        isCnicMissing: isCnicMissing,
-      );
+    if (isPhoneMissing) {
+      _showMandatoryDetailsDialog(isPhoneMissing: isPhoneMissing);
     }
   }
 
-  void _showMandatoryDetailsDialog({
-    required bool isPhoneMissing,
-    required bool isCnicMissing,
-  }) {
+  void _showMandatoryDetailsDialog({required bool isPhoneMissing}) {
     final phoneController = TextEditingController();
-    final cnicController = TextEditingController();
     String? errorMessage;
     bool isLoading = false;
 
@@ -459,36 +520,21 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Text(
-                  'To continue providing services, please complete the following required profile details:',
+                  'To continue providing services, please complete your phone number:',
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 16),
-                if (isPhoneMissing) ...[
-                  TextField(
-                    controller: phoneController,
-                    keyboardType: TextInputType.phone,
-                    decoration: const InputDecoration(
-                      labelText: 'Phone Number',
-                      hintText: 'Enter your phone number',
-                      border: OutlineInputBorder(),
-                      prefixIcon: Icon(Icons.phone),
-                    ),
+                TextField(
+                  controller: phoneController,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: 'Phone Number',
+                    hintText: 'Enter your phone number',
+                    border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.phone),
                   ),
-                  const SizedBox(height: 12),
-                ],
-                if (isCnicMissing) ...[
-                  TextField(
-                    controller: cnicController,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: '13-Digit CNIC',
-                      hintText: 'Enter 13 digit CNIC without dashes',
-                      border: OutlineInputBorder(),
-                      prefixIcon: Icon(Icons.credit_card),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                ],
+                ),
+                const SizedBox(height: 12),
                 if (isLoading)
                   const CircularProgressIndicator()
                 else if (errorMessage != null) ...[
@@ -508,61 +554,15 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
                   ? null
                   : () async {
                       final phoneVal = phoneController.text.trim();
-                      final cnicVal = cnicController.text.trim().replaceAll('-', '');
 
-                      if (isPhoneMissing && phoneVal.isEmpty) {
+                      if (phoneVal.isEmpty) {
                         setState(() => errorMessage = 'Phone number is required');
                         return;
                       }
 
-                      if (isCnicMissing) {
-                        if (cnicVal.isEmpty) {
-                          setState(() => errorMessage = 'CNIC is required');
-                          return;
-                        }
-                        if (cnicVal.length != 13 || int.tryParse(cnicVal) == null) {
-                          setState(() => errorMessage = 'CNIC must be exactly 13 digits');
-                          return;
-                        }
-
-                        // Check uniqueness
-                        setState(() {
-                          isLoading = true;
-                          errorMessage = null;
-                        });
-
-                        try {
-                          final query = await FirebaseFirestore.instance
-                              .collection('users')
-                              .where('cnic', isEqualTo: cnicVal)
-                              .get();
-
-                          final currentUid = Provider.of<AuthProvider>(context, listen: false).firebaseUser?.uid;
-                          final cnicExists = query.docs.any((doc) => doc.id != currentUid);
-
-                          if (cnicExists) {
-                            setState(() {
-                              isLoading = false;
-                              errorMessage = 'This CNIC is already registered to another user';
-                            });
-                            return;
-                          }
-                        } catch (e) {
-                          setState(() {
-                            isLoading = false;
-                            errorMessage = 'Error validating CNIC: $e';
-                          });
-                          return;
-                        }
-                      }
-
                       final authProvider = context.read<AuthProvider>();
                       try {
-                        final updates = <String, dynamic>{};
-                        if (isPhoneMissing) updates['phone'] = phoneVal;
-                        if (isCnicMissing) updates['cnic'] = cnicVal;
-
-                        await authProvider.updateProfile(updates);
+                        await authProvider.updateProfile({'phone': phoneVal});
                         if (context.mounted) Navigator.pop(context);
                       } catch (e) {
                         setState(() {

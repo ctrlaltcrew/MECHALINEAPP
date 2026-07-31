@@ -100,10 +100,15 @@ class NotificationService {
 
     // Get mechanic's location
     final mechanicLocation = mechanicDoc.data()?['location'] as Map?;
-    if (mechanicLocation == null) return;
+    final approvalStatus = mechanicDoc.data()?['approval_status'] ?? 'approved';
+    if (mechanicLocation == null || approvalStatus == 'pending') return;
 
-    final mechanicLat = mechanicLocation['latitude'] as double?;
-    final mechanicLon = mechanicLocation['longitude'] as double?;
+    final double? mechanicLat = (mechanicLocation['lat'] ?? mechanicLocation['latitude']) != null
+        ? double.tryParse((mechanicLocation['lat'] ?? mechanicLocation['latitude']).toString())
+        : null;
+    final double? mechanicLon = (mechanicLocation['lng'] ?? mechanicLocation['longitude']) != null
+        ? double.tryParse((mechanicLocation['lng'] ?? mechanicLocation['longitude']).toString())
+        : null;
     if (mechanicLat == null || mechanicLon == null) return;
 
     // Listen for new service requests
@@ -119,16 +124,20 @@ class NotificationService {
           final data = change.doc.data();
           if (data == null) continue;
 
-          final jobLat = data['latitude'] as double?;
-          final jobLon = data['longitude'] as double?;
+          final jobLat = (data['latitude'] ?? data['lat']) != null
+              ? double.tryParse((data['latitude'] ?? data['lat']).toString())
+              : null;
+          final jobLon = (data['longitude'] ?? data['lng']) != null
+              ? double.tryParse((data['longitude'] ?? data['lng']).toString())
+              : null;
           if (jobLat == null || jobLon == null) continue;
 
           // Calculate distance
           final distance =
               _calculateDistance(mechanicLat, mechanicLon, jobLat, jobLon);
 
-          // Notify if within 10 km
-          if (distance <= 10) {
+          // Notify if within 30 km
+          if (distance <= 30) {
             final title = data['title'] ?? 'New Service Request';
             final address = data['address'] ?? 'Near your location';
 
@@ -159,21 +168,27 @@ class NotificationService {
 
     for (var mechanicDoc in mechanicsSnap.docs) {
       final mechanicData = mechanicDoc.data();
+      final approvalStatus = mechanicData['approval_status'] ?? 'approved';
+      if (approvalStatus == 'pending') continue;
+
       final mechanicLocation = mechanicData['location'] as Map?;
       if (mechanicLocation == null) continue;
 
-      final mechanicLat = mechanicLocation['latitude'] as double?;
-      final mechanicLon = mechanicLocation['longitude'] as double?;
+      final double? mechanicLat = (mechanicLocation['lat'] ?? mechanicLocation['latitude']) != null
+          ? double.tryParse((mechanicLocation['lat'] ?? mechanicLocation['latitude']).toString())
+          : null;
+      final double? mechanicLon = (mechanicLocation['lng'] ?? mechanicLocation['longitude']) != null
+          ? double.tryParse((mechanicLocation['lng'] ?? mechanicLocation['longitude']).toString())
+          : null;
       if (mechanicLat == null || mechanicLon == null) continue;
 
       // Calculate distance
       final distance =
           _calculateDistance(mechanicLat, mechanicLon, latitude, longitude);
 
-      // Send notification if within 10 km and notifications enabled
-      if (distance <= 10 && (mechanicData['notifications_enabled'] ?? true)) {
+      // Send notification if within 30 km and notifications enabled
+      if (distance <= 30 && (mechanicData['notifications_enabled'] ?? true)) {
         // Here you would typically send a push notification via FCM
-        // For now, we'll just print it
         print(
             'Would notify ${mechanicDoc.id}: $title is ${distance.toStringAsFixed(1)} km away');
       }

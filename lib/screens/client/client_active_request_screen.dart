@@ -398,179 +398,216 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
         final fare =
             Fare.fromMap(fareDoc.data() as Map<String, dynamic>, fareDoc.id);
 
-        return Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: fare.isBothConfirmed
-                ? Colors.green[50]
-                : (fare.clientConfirmed ? Colors.blue[50] : Colors.orange[50]),
-            border: Border.all(
-              color: fare.isBothConfirmed
-                  ? Colors.green
-                  : (fare.clientConfirmed ? Colors.blue : Colors.orange),
-              width: 2,
-            ),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+        return FutureBuilder<DocumentSnapshot>(
+          future: FirebaseFirestore.instance
+              .collection('users')
+              .doc(request.mechanicId ?? fare.mechanicId)
+              .get(),
+          builder: (context, mechSnap) {
+            String mechanicName = 'Mechanic';
+            if (mechSnap.hasData &&
+                mechSnap.data != null &&
+                mechSnap.data!.exists) {
+              final mData = mechSnap.data!.data() as Map<String, dynamic>?;
+              mechanicName = mData?['name'] ?? mData?['shop_name'] ?? 'Mechanic';
+            }
+
+            return Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: fare.isBothConfirmed
+                    ? Colors.green[50]
+                    : (fare.clientConfirmed ? Colors.blue[50] : Colors.orange[50]),
+                border: Border.all(
+                  color: fare.isBothConfirmed
+                      ? Colors.green
+                      : (fare.clientConfirmed ? Colors.blue : Colors.orange),
+                  width: 2,
+                ),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(
-                    fare.isBothConfirmed
-                        ? Icons.check_circle
-                        : (fare.clientConfirmed
-                            ? Icons.schedule
-                            : Icons.notification_important),
-                    color: fare.isBothConfirmed
-                        ? Colors.green
-                        : (fare.clientConfirmed ? Colors.blue : Colors.orange),
-                    size: 24,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      fare.isBothConfirmed
-                          ? 'Fare Agreed!'
-                          : (fare.clientConfirmed
-                              ? 'Waiting for Mechanic'
-                              : '⚡ New Fare Proposal'),
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: fare.isBothConfirmed
-                            ? AppColors.success
-                            : (fare.clientConfirmed
-                                ? AppColors.accent
-                                : AppColors.accentOrange),
-                      ),
-                    ),
-                  ),
-                  Text(
-                    'Rs ${fare.amount.toStringAsFixed(0)}',
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                fare.description,
-                style: const TextStyle(fontSize: 13),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Icon(
-                    fare.mechanicConfirmed ? Icons.check : Icons.close,
-                    size: 16,
-                    color: fare.mechanicConfirmed
-                        ? AppColors.success
-                        : AppColors.error,
-                  ),
-                  const Text(' Mechanic  ', style: TextStyle(fontSize: 12)),
-                  Icon(
-                    fare.clientConfirmed ? Icons.check : Icons.close,
-                    size: 16,
-                    color: fare.clientConfirmed
-                        ? AppColors.success
-                        : AppColors.error,
-                  ),
-                  const Text(' You', style: TextStyle(fontSize: 12)),
-                ],
-              ),
-              if (!fare.clientConfirmed) ...[
-                const SizedBox(height: 16),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppColors.accentOrange.withOpacity(0.2),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
+                  Row(
                     children: [
-                      Icon(Icons.priority_high,
-                          color: Colors.orange[800], size: 20),
+                      Icon(
+                        fare.isBothConfirmed
+                            ? Icons.check_circle
+                            : (fare.clientConfirmed
+                                ? Icons.schedule
+                                : Icons.notification_important),
+                        color: fare.isBothConfirmed
+                            ? Colors.green
+                            : (fare.clientConfirmed
+                                ? Colors.blue
+                                : Colors.orange[900]),
+                        size: 24,
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'Action required: Review and confirm the fare',
+                          fare.isBothConfirmed
+                              ? 'Fare Agreed!'
+                              : (fare.clientConfirmed
+                                  ? 'Waiting for Mechanic'
+                                  : '⚡ New Fare Proposal'),
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: 16,
                             fontWeight: FontWeight.bold,
-                            color: Colors.orange[900],
+                            color: fare.isBothConfirmed
+                                ? AppColors.success
+                                : (fare.clientConfirmed
+                                    ? AppColors.accent
+                                    : Colors.orange[900]),
                           ),
+                        ),
+                      ),
+                      Text(
+                        'Rs ${fare.amount.toStringAsFixed(0)}',
+                        style: const TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF1E1E1E),
                         ),
                       ),
                     ],
                   ),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: () {
-                          _showCounterOfferDialog(context, request, fare);
-                        },
-                        icon: const Icon(Icons.edit, size: 18),
-                        label: const Text(
-                          'Counter Offer',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.accent,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
+                  const SizedBox(height: 8),
+                  Text(
+                    fare.description,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF1E1E1E),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Icon(
+                        fare.mechanicConfirmed ? Icons.check : Icons.close,
+                        size: 16,
+                        color: fare.mechanicConfirmed
+                            ? AppColors.success
+                            : AppColors.error,
+                      ),
+                      Text(
+                        ' $mechanicName  ',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF1E1E1E),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => FareAgreementScreen(
-                                serviceRequest: request,
-                                isMechanic: false,
+                      Icon(
+                        fare.clientConfirmed ? Icons.check : Icons.close,
+                        size: 16,
+                        color: fare.clientConfirmed
+                            ? AppColors.success
+                            : AppColors.error,
+                      ),
+                      const Text(
+                        ' You',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF1E1E1E),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (!fare.clientConfirmed) ...[
+                    const SizedBox(height: 16),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.accentOrange.withOpacity(0.2),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.priority_high,
+                              color: Colors.orange[900], size: 20),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Action required: Review and confirm the fare',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.orange[900],
                               ),
                             ),
-                          );
-                        },
-                        icon: const Icon(Icons.check_circle, size: 18),
-                        label: const Text(
-                          'Accept',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
                           ),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.success,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
+                        ],
                       ),
                     ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: () {
+                              _showCounterOfferDialog(context, request, fare);
+                            },
+                            icon: const Icon(Icons.edit, size: 18),
+                            label: const Text(
+                              'Counter Offer',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.accent,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => FareAgreementScreen(
+                                    serviceRequest: request,
+                                    isMechanic: false,
+                                  ),
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.check_circle, size: 18),
+                            label: const Text(
+                              'Accept',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.success,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
-                ),
-              ],
-            ],
-          ),
+                ],
+              ),
+            );
+          },
         );
       },
     );
@@ -764,35 +801,81 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: Colors.white,
-        title: const Text('Counter Offer'),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
+        title: const Text(
+          'Counter Offer',
+          style: TextStyle(
+            color: Color(0xFF1E1E1E),
+            fontWeight: FontWeight.bold,
+            fontSize: 20,
+          ),
+        ),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'Current Fare: Rs ${currentFare.amount.toStringAsFixed(0)}',
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.orange,
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: Colors.orange.shade50,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.orange.shade300),
+                ),
+                child: Text(
+                  'Current Fare: Rs ${currentFare.amount.toStringAsFixed(0)}',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.orange.shade900,
+                  ),
                 ),
               ),
               const SizedBox(height: 16),
               const Text(
                 'Your Counter Offer:',
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF1E1E1E),
+                ),
               ),
               const SizedBox(height: 8),
               TextField(
                 controller: amountController,
                 keyboardType: TextInputType.number,
+                style: const TextStyle(
+                  color: Color(0xFF1E1E1E),
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
                 decoration: InputDecoration(
                   labelText: 'Amount (Rs)',
+                  labelStyle: const TextStyle(color: Colors.black87),
                   hintText: 'Enter your offer',
+                  hintStyle: TextStyle(color: Colors.grey.shade500),
                   prefixText: 'Rs ',
+                  prefixStyle: const TextStyle(
+                    color: Color(0xFF1E1E1E),
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
+                  filled: true,
+                  fillColor: Colors.grey.shade100,
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(8),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: BorderSide(color: Colors.grey.shade400),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide:
+                        const BorderSide(color: AppColors.primary, width: 2),
                   ),
                 ),
               ),
@@ -800,20 +883,37 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
               TextField(
                 controller: reasonController,
                 maxLines: 3,
+                style: const TextStyle(
+                  color: Color(0xFF1E1E1E),
+                  fontSize: 14,
+                ),
                 decoration: InputDecoration(
                   labelText: 'Reason (Optional)',
+                  labelStyle: const TextStyle(color: Colors.black87),
                   hintText: 'Why this amount?',
+                  hintStyle: TextStyle(color: Colors.grey.shade500),
+                  filled: true,
+                  fillColor: Colors.grey.shade100,
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(8),
                   ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: BorderSide(color: Colors.grey.shade400),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide:
+                        const BorderSide(color: AppColors.primary, width: 2),
+                  ),
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               Text(
-                'The mechanic will be notified of your counter offer',
+                'The mechanic will be notified of your counter offer.',
                 style: TextStyle(
-                  fontSize: 11,
-                  color: Colors.grey[600],
+                  fontSize: 12,
+                  color: Colors.grey.shade700,
                   fontStyle: FontStyle.italic,
                 ),
               ),
@@ -823,7 +923,13 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+            child: Text(
+              'Cancel',
+              style: TextStyle(
+                color: Colors.grey.shade700,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
           ),
           ElevatedButton(
             onPressed: () async {
@@ -870,10 +976,17 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
               }
             },
             style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.blue,
+              backgroundColor: AppColors.primary,
               foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
             ),
-            child: const Text('Send Counter Offer'),
+            child: const Text(
+              'Send Counter Offer',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
           ),
         ],
       ),

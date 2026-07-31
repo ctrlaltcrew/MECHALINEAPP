@@ -363,7 +363,7 @@ class ServiceRequestService {
   Future<List<ServiceRequest>> getNearbyServiceRequests({
     required double latitude,
     required double longitude,
-    double radiusKm = 10.0,
+    double radiusKm = 30.0,
   }) async {
     // Firestore doesn't support geo queries natively; use GeoFlutterFire or filter client-side.
     final snap = await _db
@@ -428,12 +428,11 @@ class ServiceRequestService {
   Future<List<Map<String, dynamic>>> getNearbyMechanics({
     required double latitude,
     required double longitude,
-    double radiusKm = 10.0,
+    double radiusKm = 30.0,
   }) async {
-    final snap = await _db
-        .collection('users')
-        .where('user_type', isEqualTo: 'mechanic')
-        .get();
+    // Query users collection without strict server-side filtering on user_type
+    // to avoid missing documents due to case sensitivity or field variations.
+    final snap = await _db.collection('users').get();
 
     final origin = LatLng(latitude, longitude);
     final locationService = LocationService();
@@ -443,51 +442,108 @@ class ServiceRequestService {
     for (final doc in snap.docs) {
       try {
         final data = doc.data();
-        // Expect optional `location: { lat, lng }
-        final locMap = data['location'];
-        if (locMap is Map<String, dynamic> &&
-            locMap['lat'] != null &&
-            locMap['lng'] != null) {
-          final double lat = double.tryParse(locMap['lat'].toString()) ?? 0.0;
-          final double lng = double.tryParse(locMap['lng'].toString()) ?? 0.0;
-          final distanceMeters =
-              locationService.calculateDistance(origin, LatLng(lat, lng));
-          if (distanceMeters <= radiusKm * 1000) {
-            // Fetch reviews for this mechanic
-            final reviewsSnap = await _db
-                .collection('reviews')
-                .where('mechanic_id', isEqualTo: doc.id)
-                .get();
 
-            double averageRating = 0.0;
-            int reviewCount = 0;
-
-            if (reviewsSnap.docs.isNotEmpty) {
-              final ratings = reviewsSnap.docs
-                  .map((r) => (r.data()['rating'] as num?)?.toDouble() ?? 0.0)
-                  .toList();
-              averageRating = ratings.isEmpty
-                  ? 0.0
-                  : ratings.reduce((a, b) => a + b) / ratings.length;
-              reviewCount = reviewsSnap.docs.length;
-            }
-
-            final user = app_models.User.fromMap(data, doc.id);
-
-            results.add({
-              'user': user,
-              'distanceMeters': distanceMeters,
-              'rating': averageRating,
-              'reviewCount': reviewCount,
-            });
-          }
-        } else {
-          // If no location present, skip (can't compute distance)
+        // 1. Filter user_type (case-insensitive check for mechanic)
+        final rawUserType =
+            (data['user_type'] ?? data['userType'] ?? data['role'])
+                ?.toString()
+                .toLowerCase() ??
+                '';
+        if (rawUserType != 'mechanic') {
           continue;
         }
+
+        // 2. Filter approval_status (only skip if explicitly 'pending')
+        final approvalStatus =
+            (data['approval_status'] ?? data['approvalStatus'])
+                ?.toString()
+                .toLowerCase();
+        if (approvalStatus == 'pending') {
+          continue;
+        }
+
+        // 3. Extract latitude and longitude flexibly
+        double? lat;
+        double? lng;
+
+        final locData = data['location'];
+        if (locData is GeoPoint) {
+          lat = locData.latitude;
+          lng = locData.longitude;
+        } else if (locData is Map) {
+          final latVal = locData['lat'] ?? locData['latitude'];
+          final lngVal = locData['lng'] ?? locData['longitude'];
+          if (latVal != null) lat = double.tryParse(latVal.toString());
+          if (lngVal != null) lng = double.tryParse(lngVal.toString());
+        }
+
+        // Fallback to top-level fields
+        lat ??= double.tryParse(
+            (data['latitude'] ?? data['lat'])?.toString() ?? '');
+        lng ??= double.tryParse(
+            (data['longitude'] ?? data['lng'])?.toString() ?? '');
+
+        if (lat == null || lng == null || (lat == 0.0 && lng == 0.0)) {
+          debugPrint(
+              'getNearbyMechanics: Skipping ${doc.id} (${data['name']}) - no location data');
+          continue;
+        }
+
+        // 4. Calculate distance
+        final distanceMeters =
+            locationService.calculateDistance(origin, LatLng(lat, lng));
+        if (distanceMeters.isNaN || distanceMeters > (radiusKm * 1000.0)) {
+          debugPrint(
+              'getNearbyMechanics: Mechanic ${doc.id} (${data['name']}) distance ${(distanceMeters / 1000.0).toStringAsFixed(1)}km exceeds $radiusKm km');
+          continue;
+        }
+
+        debugPrint(
+            'getNearbyMechanics: Found mechanic ${doc.id} (${data['name']}) at ${(distanceMeters / 1000.0).toStringAsFixed(1)}km');
+
+        // 5. Fetch reviews in separate try-catch so permission errors don't fail mechanic discovery
+        double averageRating = 0.0;
+        int reviewCount = 0;
+
+        try {
+          final reviewsSnap = await _db
+              .collection('reviews')
+              .where('mechanic_id', isEqualTo: doc.id)
+              .get();
+
+          if (reviewsSnap.docs.isNotEmpty) {
+            final ratings = reviewsSnap.docs
+                .map((r) => (r.data()['rating'] as num?)?.toDouble() ?? 0.0)
+                .toList();
+            averageRating = ratings.isEmpty
+                ? 0.0
+                : ratings.reduce((a, b) => a + b) / ratings.length;
+            reviewCount = reviewsSnap.docs.length;
+          }
+        } catch (e) {
+          debugPrint(
+              'getNearbyMechanics: Review fetch failed for ${doc.id}: $e');
+        }
+
+        // Ensure location map is available in standard format
+        data['location'] = {
+          'lat': lat,
+          'lng': lng,
+          'latitude': lat,
+          'longitude': lng,
+        };
+
+        final user = app_models.User.fromMap(data, doc.id);
+
+        results.add({
+          'user': user,
+          'distanceMeters': distanceMeters,
+          'rating': averageRating,
+          'reviewCount': reviewCount,
+        });
       } catch (e) {
-        // Skip problematic documents but continue processing others
-        debugPrint('Error parsing mechanic doc ${doc.id}: $e');
+        debugPrint(
+            'getNearbyMechanics: Exception parsing doc ${doc.id}: $e');
         continue;
       }
     }

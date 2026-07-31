@@ -31,11 +31,7 @@ This restrictive rule set blocks all operations except a logged-in user reading/
 
 ## The Solution: Update Firestore Security Rules
 
-You need to replace your current rules with the following complete, secure configuration. This configuration allows:
-1. All logged-in users to look up profiles (needed for finding mechanics, verifying CNIC uniqueness, and reading client details).
-2. Users to edit **only their own** profile document.
-3. Authenticated clients to create service requests, and assigned mechanics to view/update them.
-4. Chat participants to read and write messages in their shared chat rooms.
+You need to replace your current rules with the following complete, secure configuration. This configuration matches the exact rules in your project's local [firestore.rules](file:///Users/macbookpro/Desktop/mech/firestore.rules) file.
 
 ### Step 1: Copy the Security Rules
 
@@ -46,20 +42,21 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     
-    // 1. Users collection
-    // - Any logged-in user can read profiles (required to see mechanics, check CNIC uniqueness, etc.)
-    // - Users can only write/edit their own profile
+    // Users collection - users can read all, write only their own
     match /users/{userId} {
       allow read: if request.auth != null;
       allow write: if request.auth != null && request.auth.uid == userId;
     }
     
-    // 2. Service Requests collection
-    // - Authenticated users can read and create requests
-    // - Clients and assigned mechanics can update/delete their requests
+    // Service requests - authenticated users can create, read all, update/delete own or assigned
     match /serviceRequests/{requestId} {
-      allow read, create: if request.auth != null;
+      allow read: if request.auth != null;
+      allow create: if request.auth != null;
       
+      // Allow update if:
+      // 1. User is the client who created it
+      // 2. User is the assigned mechanic
+      // 3. User is accepting the job (setting themselves as mechanic_id)
       allow update: if request.auth != null && (
         resource.data.client_id == request.auth.uid || 
         resource.data.mechanic_id == request.auth.uid ||
@@ -71,40 +68,98 @@ service cloud.firestore {
         resource.data.mechanic_id == request.auth.uid
       );
       
+      // Messages subcollection under service requests (legacy)
       match /messages/{messageId} {
         allow read, write: if request.auth != null;
       }
     }
     
-    // 3. Chats collection
-    // - Authenticated users can list chats they participate in
-    // - Only participants of the chat can read, write, or update it
+    // Chats collection with participants array
     match /chats/{chatId} {
+      // Allow list/query for authenticated users (filtering happens client-side or via query)
       allow list: if request.auth != null;
-      allow get: if request.auth != null && request.auth.uid in resource.data.participants;
-      allow create: if request.auth != null && request.auth.uid in request.resource.data.participants;
-      allow update: if request.auth != null && request.auth.uid in resource.data.participants;
       
+      // Allow read individual chat if user is in the participants array
+      allow get: if request.auth != null && 
+        request.auth.uid in resource.data.participants;
+      
+      // Allow create if authenticated and user is adding themselves to participants
+      allow create: if request.auth != null && 
+        request.auth.uid in request.resource.data.participants;
+      
+      // Allow update if user is in the existing participants
+      allow update: if request.auth != null && 
+        request.auth.uid in resource.data.participants;
+      
+      // Messages subcollection within chats
       match /messages/{messageId} {
+        // Allow read/write if user is a participant in the parent chat
         allow read, write: if request.auth != null && 
           request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants;
       }
     }
     
-    // 4. Reviews collection
+    // Reviews collection
     match /reviews/{reviewId} {
-      allow read, create, update, delete: if request.auth != null;
+      allow read: if request.auth != null;
+      allow create: if request.auth != null && 
+        request.resource.data.client_id == request.auth.uid;
+      allow update, delete: if request.auth != null && 
+        resource.data.client_id == request.auth.uid;
     }
     
-    // 5. Fares collection
+    // Fares collection - both mechanic and client can read/write
     match /fares/{fareId} {
+      // Allow list/query for authenticated users
       allow list: if request.auth != null;
-      allow get, create, update, delete: if request.auth != null;
+      
+      // Allow read individual fare if user is mechanic or client
+      allow get: if request.auth != null && (
+        request.auth.uid == resource.data.mechanic_id || 
+        request.auth.uid == resource.data.client_id
+      );
+      
+      // Allow create if mechanic proposes fare
+      allow create: if request.auth != null && 
+        request.auth.uid == request.resource.data.mechanic_id;
+      
+      // Allow update if user is mechanic or client (for confirmation)
+      allow update: if request.auth != null && (
+        request.auth.uid == resource.data.mechanic_id ||
+        request.auth.uid == resource.data.client_id
+      );
+      
+      allow delete: if request.auth != null && (
+        request.auth.uid == resource.data.mechanic_id || 
+        request.auth.uid == resource.data.client_id
+      );
     }
     
-    // 6. Payments collection
+    // Payments collection - track client spending and mechanic earnings
     match /payments/{paymentId} {
-      allow list, get, create, update, delete: if request.auth != null;
+      // Allow list/query for authenticated users (will be filtered by client_id or mechanic_id)
+      allow list: if request.auth != null;
+      
+      // Allow read if user is the client who made the payment or the mechanic who received it
+      allow get: if request.auth != null && (
+        request.auth.uid == resource.data.client_id || 
+        request.auth.uid == resource.data.mechanic_id
+      );
+      
+      // Allow create for authenticated users (system will record payments)
+      allow create: if request.auth != null;
+      
+      // Allow update if user is client or mechanic (for status updates, etc.)
+      allow update: if request.auth != null && (
+        request.auth.uid == resource.data.client_id ||
+        request.auth.uid == resource.data.mechanic_id
+      );
+      
+      // Allow delete if user is client or mechanic
+      allow delete: if request.auth != null && (
+        request.auth.uid == resource.data.client_id || 
+        request.auth.uid == resource.data.mechanic_id
+      );
     }
   }
 }

@@ -19,6 +19,7 @@ class User {
 
   // Additional mechanic fields
   final String? shopName;
+  final String? bio;
   final List<String>? skills;
   final int? experience;
   final String? address;
@@ -28,6 +29,7 @@ class User {
       totalSpent; // Total amount spent by client (for payment tracking)
   final double?
       totalEarnings; // Total amount earned by mechanic (for payment tracking)
+  final String approvalStatus; // 'approved' or 'pending'
 
   User({
     required this.id,
@@ -46,6 +48,7 @@ class User {
     DateTime? createdAt,
     DateTime? updatedAt,
     this.shopName,
+    this.bio,
     this.skills,
     this.experience,
     this.address,
@@ -53,6 +56,7 @@ class User {
     this.offersCargo,
     this.totalSpent,
     this.totalEarnings,
+    this.approvalStatus = 'approved',
   })  : createdAt = createdAt ?? DateTime.now(),
         updatedAt = updatedAt ?? DateTime.now();
 
@@ -65,6 +69,8 @@ class User {
       if (v is Timestamp) return v.toDate();
       return DateTime.tryParse(v.toString()) ?? DateTime.now();
     }
+
+    final expRaw = data['experience_years'] ?? data['experience'];
 
     return User(
       id: docId,
@@ -87,13 +93,22 @@ class User {
       createdAt: parseDate(data['created_at']),
       updatedAt: parseDate(data['updated_at']),
       shopName: data['shop_name'],
+      bio: data['bio'] ?? data['about'],
       skills: data['skills'] != null ? List<String>.from(data['skills']) : null,
-      experience: data['experience'] != null
-          ? int.tryParse(data['experience'].toString())
-          : null,
+      experience: expRaw != null ? int.tryParse(expRaw.toString()) : null,
       address: data['address'],
       location: data['location'] is Map
-          ? Map<String, dynamic>.from(data['location'])
+          ? () {
+              final m = Map<String, dynamic>.from(data['location']);
+              final lat = double.tryParse((m['lat'] ?? m['latitude'])?.toString() ?? '') ?? 0.0;
+              final lng = double.tryParse((m['lng'] ?? m['longitude'])?.toString() ?? '') ?? 0.0;
+              return <String, dynamic>{
+                'lat': lat,
+                'lng': lng,
+                'latitude': lat,
+                'longitude': lng,
+              };
+            }()
           : null,
       offersCargo: data['offers_cargo'],
       totalSpent: data['total_spent'] != null
@@ -102,6 +117,7 @@ class User {
       totalEarnings: data['total_earnings'] != null
           ? double.tryParse(data['total_earnings'].toString())
           : null,
+      approvalStatus: data['approval_status'] ?? 'approved',
     );
   }
 
@@ -162,6 +178,7 @@ class User {
       'offers_cargo': offersCargo,
       'total_spent': totalSpent,
       'total_earnings': totalEarnings,
+      'approval_status': approvalStatus,
     };
   }
 
@@ -192,6 +209,7 @@ class User {
     bool? offersCargo,
     double? totalSpent,
     double? totalEarnings,
+    String? approvalStatus,
   }) {
     return User(
       id: id ?? this.id,
@@ -217,6 +235,7 @@ class User {
       offersCargo: offersCargo ?? this.offersCargo,
       totalSpent: totalSpent ?? this.totalSpent,
       totalEarnings: totalEarnings ?? this.totalEarnings,
+      approvalStatus: approvalStatus ?? this.approvalStatus,
     );
   }
 }

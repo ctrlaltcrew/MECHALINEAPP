@@ -31,44 +31,54 @@ class MechanicBottomNav extends StatelessWidget {
       ),
       child: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
-              _buildNavItem(
-                context,
-                icon: Icons.dashboard,
-                label: 'Dashboard',
-                index: 0,
-                themeProvider: themeProvider,
+              Expanded(
+                child: _buildNavItem(
+                  context,
+                  icon: Icons.dashboard,
+                  label: 'Dashboard',
+                  index: 0,
+                  themeProvider: themeProvider,
+                ),
               ),
-              _buildNavItem(
-                context,
-                icon: Icons.work,
-                label: 'Active Job',
-                index: 1,
-                themeProvider: themeProvider,
+              Expanded(
+                child: _buildNavItem(
+                  context,
+                  icon: Icons.work,
+                  label: 'Active Job',
+                  index: 1,
+                  themeProvider: themeProvider,
+                ),
               ),
-              _buildNavItem(
-                context,
-                icon: Icons.chat,
-                label: 'Chats',
-                index: 2,
-                themeProvider: themeProvider,
+              Expanded(
+                child: _buildNavItem(
+                  context,
+                  icon: Icons.chat,
+                  label: 'Chats',
+                  index: 2,
+                  themeProvider: themeProvider,
+                ),
               ),
-              _buildNavItem(
-                context,
-                icon: Icons.history,
-                label: 'History',
-                index: 3,
-                themeProvider: themeProvider,
+              Expanded(
+                child: _buildNavItem(
+                  context,
+                  icon: Icons.history,
+                  label: 'History',
+                  index: 3,
+                  themeProvider: themeProvider,
+                ),
               ),
-              _buildNavItem(
-                context,
-                icon: Icons.person,
-                label: 'Profile',
-                index: 4,
-                themeProvider: themeProvider,
+              Expanded(
+                child: _buildNavItem(
+                  context,
+                  icon: Icons.person,
+                  label: 'Profile',
+                  index: 4,
+                  themeProvider: themeProvider,
+                ),
               ),
             ],
           ),
@@ -91,10 +101,11 @@ class MechanicBottomNav extends StatelessWidget {
             ? AppColors.darkTextSecondary
             : AppColors.lightTextSecondary;
 
-    return GestureDetector(
+    return InkWell(
       onTap: () => onTap(index),
+      borderRadius: BorderRadius.circular(12),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
         decoration: BoxDecoration(
           color: isSelected
               ? AppColors.accent.withOpacity(0.1)
@@ -107,15 +118,20 @@ class MechanicBottomNav extends StatelessWidget {
             Icon(
               icon,
               color: color,
-              size: 24,
+              size: 22,
             ),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              style: TextStyle(
-                color: color,
-                fontSize: 12,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+            const SizedBox(height: 2),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: color,
+                  fontSize: 11,
+                  fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                ),
               ),
             ),
           ],

@@ -411,13 +411,24 @@ class _MechanicChatScreenState extends State<MechanicChatScreen> {
       );
     }
 
+    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
+    final bubbleColor = isMe
+        ? AppColors.primary
+        : (isDarkMode ? const Color(0xFF2C2C2E) : Colors.grey[300]!);
+    final textColor = isMe
+        ? Colors.white
+        : (isDarkMode ? Colors.white : Colors.black);
+    final secondaryTextColor = isMe
+        ? Colors.white70
+        : (isDarkMode ? Colors.white70 : Colors.black54);
+
     return Align(
       alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: isMe ? AppColors.primary : Colors.grey[300],
+          color: bubbleColor,
           borderRadius: BorderRadius.circular(12),
         ),
         child: Column(
@@ -430,26 +441,37 @@ class _MechanicChatScreenState extends State<MechanicChatScreen> {
                     width: 200, fit: BoxFit.cover),
               ),
             if (message.type == 'voice' && message.voiceUrl != null)
-              _buildVoiceMessagePlayer(message, isMe),
+              _buildVoiceMessagePlayer(message, isMe, isDarkMode),
             if (message.type == 'text' && message.message.isNotEmpty) ...[
               const SizedBox(height: 4),
-              Text(message.message,
-                  style: TextStyle(color: isMe ? Colors.white : Colors.black)),
+              Text(
+                message.message,
+                style: TextStyle(color: textColor),
+              ),
             ],
             if (message.type != 'voice') const SizedBox(height: 4),
-            Text(DateFormat('hh:mm a').format(message.createdAt),
-                style: TextStyle(
-                    fontSize: 10,
-                    color: isMe ? Colors.white70 : Colors.black54)),
+            Text(
+              DateFormat('hh:mm a').format(message.createdAt),
+              style: TextStyle(
+                fontSize: 10,
+                color: secondaryTextColor,
+              ),
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildVoiceMessagePlayer(ChatMessage message, bool isMe) {
+  Widget _buildVoiceMessagePlayer(ChatMessage message, bool isMe, bool isDarkMode) {
     final isPlaying = _playingMessageId == message.id;
     final duration = message.voiceDuration ?? 0;
+    final iconTextColor = isMe
+        ? Colors.white
+        : (isDarkMode ? Colors.white : Colors.black);
+    final secondaryTextColor = isMe
+        ? Colors.white70
+        : (isDarkMode ? Colors.white70 : Colors.black54);
 
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -457,21 +479,21 @@ class _MechanicChatScreenState extends State<MechanicChatScreen> {
         IconButton(
           icon: Icon(
             isPlaying ? Icons.pause : Icons.play_arrow,
-            color: isMe ? Colors.white : AppColors.primary,
+            color: iconTextColor,
           ),
           onPressed: () => _playVoiceMessage(message.id, message.voiceUrl!),
         ),
         const SizedBox(width: 8),
         Icon(
           Icons.graphic_eq,
-          color: isMe ? Colors.white70 : Colors.black54,
+          color: secondaryTextColor,
           size: 20,
         ),
         const SizedBox(width: 8),
         Text(
           _formatDuration(duration),
           style: TextStyle(
-            color: isMe ? Colors.white : Colors.black,
+            color: iconTextColor,
             fontSize: 12,
           ),
         ),

@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:intl/intl.dart';
 import 'package:mechaline/models/service_request.dart';
 import 'package:mechaline/models/user.dart' as app_models;
 import 'package:mechaline/providers/auth_provider.dart';
@@ -114,7 +115,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
               icon: Icon(isDarkMode ? Icons.light_mode : Icons.dark_mode),
               onPressed: () => themeProvider.toggleTheme(),
             ),
-            // Pending fare notification
+            // Service Requests / Proposed Fares selector button
             Consumer<AuthProvider>(
               builder: (context, authProvider, _) {
                 final uid = authProvider.firebaseUser?.uid;
@@ -124,42 +125,43 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                   stream: FirebaseFirestore.instance
                       .collection('serviceRequests')
                       .where('client_id', isEqualTo: uid)
-                      .where('status', whereIn: ['accepted', 'in_progress'])
-                      .limit(1)
                       .snapshots(),
                   builder: (context, requestSnapshot) {
-                    if (!requestSnapshot.hasData ||
-                        requestSnapshot.data!.docs.isEmpty) {
-                      return const SizedBox.shrink();
-                    }
-
-                    final requestId = requestSnapshot.data!.docs.first.id;
-
                     return StreamBuilder<QuerySnapshot>(
                       stream: FirebaseFirestore.instance
                           .collection('fares')
-                          .where('service_request_id', isEqualTo: requestId)
-                          .limit(1)
                           .snapshots(),
                       builder: (context, fareSnapshot) {
-                        if (!fareSnapshot.hasData ||
-                            fareSnapshot.data!.docs.isEmpty) {
-                          return const SizedBox.shrink();
+                        bool hasPendingFareReview = false;
+
+                        if (requestSnapshot.hasData &&
+                            fareSnapshot.hasData &&
+                            requestSnapshot.data!.docs.isNotEmpty) {
+                          final clientRequestIds = requestSnapshot.data!.docs
+                              .map((d) => d.id)
+                              .toSet();
+
+                          for (var doc in fareSnapshot.data!.docs) {
+                            final data = doc.data() as Map<String, dynamic>;
+                            final reqId = data['service_request_id'];
+                            if (clientRequestIds.contains(reqId)) {
+                              final clientConfirmed =
+                                  data['client_confirmed'] ?? false;
+                              final mechanicConfirmed =
+                                  data['mechanic_confirmed'] ?? false;
+                              if (mechanicConfirmed && !clientConfirmed) {
+                                hasPendingFareReview = true;
+                                break;
+                              }
+                            }
+                          }
                         }
 
-                        final fareData = fareSnapshot.data!.docs.first.data()
-                            as Map<String, dynamic>;
-                        final clientConfirmed =
-                            fareData['client_confirmed'] ?? false;
-                        final mechanicConfirmed =
-                            fareData['mechanic_confirmed'] ?? false;
-
-                        // Show notification only if there's a pending fare (mechanic proposed but client hasn't confirmed)
-                        if (mechanicConfirmed && !clientConfirmed) {
-                          return IconButton(
-                            icon: Stack(
-                              children: [
-                                const Icon(Icons.attach_money, size: 28),
+                        return IconButton(
+                          icon: Stack(
+                            children: [
+                              const Icon(Icons.attach_money, size: 28),
+                              if (hasPendingFareReview)
                                 Positioned(
                                   right: 0,
                                   top: 0,
@@ -179,27 +181,18 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                                     ),
                                   ),
                                 ),
-                              ],
-                            ),
-                            onPressed: () {
-                              setState(() {
-                                _currentIndex = 0;
-                                _hasActiveRequest = true;
-                              });
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content:
-                                      Text('💰 Review the fare proposal below'),
-                                  backgroundColor: Colors.orange,
-                                  duration: Duration(seconds: 2),
-                                ),
-                              );
-                            },
-                            tooltip: 'New Fare Proposal',
-                          );
-                        }
-
-                        return const SizedBox.shrink();
+                            ],
+                          ),
+                          onPressed: () {
+                            if (authProvider.firebaseUser != null) {
+                              _showServiceRequestsSelector(
+                                  context, authProvider.firebaseUser!.uid);
+                            }
+                          },
+                          tooltip: hasPendingFareReview
+                              ? 'New Fare Proposal - Review Required'
+                              : 'View Service Requests & Fares',
+                        );
                       },
                     );
                   },
@@ -262,6 +255,9 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
           currentIndex: _currentIndex,
           onTap: (index) {
             setState(() {
+              if (index == 0) {
+                _hasActiveRequest = false;
+              }
               _currentIndex = index;
             });
           },
@@ -289,7 +285,55 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
     switch (_currentIndex) {
       case 0:
         return _hasActiveRequest
-            ? const ClientActiveRequestScreen()
+            ? Column(
+                children: [
+                  Container(
+                    width: double.infinity,
+                    color: AppColors.primary,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 6),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        TextButton.icon(
+                          onPressed: () {
+                            setState(() => _hasActiveRequest = false);
+                          },
+                          icon: const Icon(Icons.arrow_back,
+                              color: Colors.white, size: 20),
+                          label: const Text(
+                            'Back to Dashboard Map',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: () {
+                            final authProvider = Provider.of<AuthProvider>(
+                                context,
+                                listen: false);
+                            if (authProvider.firebaseUser != null) {
+                              _showServiceRequestsSelector(
+                                  context, authProvider.firebaseUser!.uid);
+                            }
+                          },
+                          icon: const Icon(Icons.list_alt,
+                              color: Colors.white, size: 18),
+                          label: const Text(
+                            'All Requests',
+                            style: TextStyle(
+                                color: Colors.white, fontSize: 12),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Expanded(child: ClientActiveRequestScreen()),
+                ],
+              )
             : _buildMapView();
       case 1:
         return const ClientChatsListScreen();
@@ -457,85 +501,487 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
     try {
       final location = await LocationService().getCurrentLocation();
       if (location.latitude == null || location.longitude == null) {
-        if (mounted)
+        if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(content: Text('Unable to determine location')));
+        }
         return;
       }
 
-      final mechanics = await ServiceRequestService().getNearbyMechanics(
+      final mechanicsData = await ServiceRequestService().getNearbyMechanics(
         latitude: location.latitude!,
         longitude: location.longitude!,
+        radiusKm: 30.0,
       );
 
       if (!mounted) return;
 
-      if (mechanics.isEmpty) {
+      if (mechanicsData.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('No mechanics found nearby')));
+            const SnackBar(content: Text('No mechanics found within 30km')));
         return;
       }
 
-      // Show a bottom sheet with mechanics list
+      // Convert to User objects and generate map markers
+      final mechanics =
+          mechanicsData.map((data) => data['user'] as app_models.User).toList();
+      final Set<Marker> markers = {};
+
+      for (var mechanic in mechanics) {
+        if (mechanic.location != null) {
+          final latRaw =
+              mechanic.location!['lat'] ?? mechanic.location!['latitude'];
+          final lngRaw =
+              mechanic.location!['lng'] ?? mechanic.location!['longitude'];
+          final lat = latRaw != null ? double.tryParse(latRaw.toString()) : null;
+          final lng = lngRaw != null ? double.tryParse(lngRaw.toString()) : null;
+
+          if (lat != null && lng != null && (lat != 0.0 || lng != 0.0)) {
+            markers.add(
+              Marker(
+                markerId: MarkerId('mechanic_${mechanic.id}'),
+                position: LatLng(lat, lng),
+                icon: BitmapDescriptor.defaultMarkerWithHue(
+                  BitmapDescriptor.hueOrange, // Distinctive Orange marker
+                ),
+                infoWindow: InfoWindow(
+                  title: mechanic.shopName?.isNotEmpty == true
+                      ? mechanic.shopName!
+                      : (mechanic.name.isNotEmpty ? mechanic.name : 'Mechanic'),
+                  snippet: mechanic.phone.isNotEmpty
+                      ? 'Phone: ${mechanic.phone}'
+                      : 'Mechanic Nearby',
+                ),
+                onTap: () => _showMechanicDetails(mechanic),
+              ),
+            );
+          }
+        }
+      }
+
+      setState(() {
+        _nearbyMechanics = mechanics;
+        _markers = markers;
+      });
+
+      // Animate map camera to center on first mechanic if available
+      if (_mapController != null && markers.isNotEmpty) {
+        final firstMarkerPos = markers.first.position;
+        _mapController!.animateCamera(
+          CameraUpdate.newLatLngZoom(firstMarkerPos, 14.0),
+        );
+      }
+
+      final isDarkMode = Theme.of(context).brightness == Brightness.dark;
+
+      // Show bottom sheet with rich mechanic details
       showModalBottomSheet(
         context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
         builder: (ctx) {
-          return SafeArea(
-            child: ListView.separated(
-              padding: const EdgeInsets.all(12),
-              itemCount: mechanics.length,
-              separatorBuilder: (_, __) => const Divider(),
-              itemBuilder: (context, index) {
-                final entry = mechanics[index];
-                final m = entry['user'];
-                final distanceMeters = entry['distanceMeters'] as double?;
-                final distanceKm =
-                    distanceMeters != null ? (distanceMeters / 1000.0) : null;
-                final averageRating = entry['rating'] as double? ?? 0.0;
-                final reviewCount = entry['reviewCount'] as int? ?? 0;
-
-                String subtitle = '';
-                if (m.userType != null) subtitle = m.userType;
-                if (averageRating > 0) {
-                  subtitle +=
-                      ' • ${averageRating.toStringAsFixed(1)} ⭐ ($reviewCount)';
-                } else if (reviewCount > 0) {
-                  subtitle += ' • ⭐ ($reviewCount reviews)';
-                } else {
-                  subtitle += ' • No reviews yet';
-                }
-                if (distanceKm != null)
-                  subtitle += ' • ${distanceKm.toStringAsFixed(1)} km';
-
-                return ListTile(
-                  leading: CircleAvatar(
-                    backgroundImage: m.profileImage != null
-                        ? NetworkImage(m.profileImage!)
-                        : null,
-                    child: m.profileImage == null
-                        ? Text(
-                            (m.name.isNotEmpty ? m.name[0] : 'M').toUpperCase())
-                        : null,
+          return DraggableScrollableSheet(
+            initialChildSize: 0.65,
+            minChildSize: 0.4,
+            maxChildSize: 0.9,
+            builder: (context, scrollController) => Container(
+              decoration: BoxDecoration(
+                color: isDarkMode ? const Color(0xFF1E1E1E) : Colors.white,
+                borderRadius:
+                    const BorderRadius.vertical(top: Radius.circular(20)),
+              ),
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: Colors.grey[400],
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
                   ),
-                  title: Text(m.name.isNotEmpty ? m.name : 'Mechanic'),
-                  subtitle: Text(subtitle),
-                  onTap: () {
-                    // Navigate to mechanic profile screen (pass mechanic user)
-                    Navigator.of(context).pop();
-                    Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) => MechanicProfileScreen(mechanic: m)));
-                  },
-                );
-              },
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Nearby Mechanics (${mechanics.length})',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: isDarkMode ? Colors.white : Colors.black,
+                        ),
+                      ),
+                      IconButton(
+                        icon: Icon(Icons.close,
+                            color: isDarkMode ? Colors.white70 : Colors.black87),
+                        onPressed: () => Navigator.pop(ctx),
+                      ),
+                    ],
+                  ),
+                  const Divider(),
+                  Expanded(
+                    child: ListView.separated(
+                      controller: scrollController,
+                      itemCount: mechanicsData.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 12),
+                      itemBuilder: (context, index) {
+                        final entry = mechanicsData[index];
+                        final m = entry['user'] as app_models.User;
+                        final distanceMeters = entry['distanceMeters'] as double?;
+                        final distanceKm = distanceMeters != null
+                            ? (distanceMeters / 1000.0)
+                            : null;
+                        final averageRating = entry['rating'] as double? ?? 0.0;
+                        final reviewCount = entry['reviewCount'] as int? ?? 0;
+
+                        final latRaw = m.location?['lat'] ?? m.location?['latitude'];
+                        final lngRaw = m.location?['lng'] ?? m.location?['longitude'];
+                        final lat = latRaw != null ? double.tryParse(latRaw.toString()) : null;
+                        final lng = lngRaw != null ? double.tryParse(lngRaw.toString()) : null;
+
+                        return Card(
+                          elevation: 3,
+                          color: isDarkMode ? const Color(0xFF2C2C2E) : Colors.grey[50],
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            side: BorderSide(
+                              color: AppColors.primary.withOpacity(0.3),
+                              width: 1,
+                            ),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                // Header: Avatar, Name, Rating, Distance
+                                Row(
+                                  children: [
+                                    CircleAvatar(
+                                      radius: 26,
+                                      backgroundColor: AppColors.primary,
+                                      backgroundImage: m.profileImage != null
+                                          ? NetworkImage(m.profileImage!)
+                                          : null,
+                                      child: m.profileImage == null
+                                          ? Text(
+                                              (m.name.isNotEmpty ? m.name[0] : 'M')
+                                                  .toUpperCase(),
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontWeight: FontWeight.bold,
+                                                fontSize: 18,
+                                              ),
+                                            )
+                                          : null,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            m.name.isNotEmpty ? m.name : 'Mechanic',
+                                            style: TextStyle(
+                                              fontSize: 16,
+                                              fontWeight: FontWeight.bold,
+                                              color: isDarkMode
+                                                  ? Colors.white
+                                                  : Colors.black,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Row(
+                                            children: [
+                                              const Icon(Icons.star,
+                                                  color: Colors.amber, size: 16),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                averageRating > 0
+                                                    ? '${averageRating.toStringAsFixed(1)} ($reviewCount reviews)'
+                                                    : 'No reviews yet',
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  color: isDarkMode
+                                                      ? Colors.white70
+                                                      : Colors.grey[700],
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (distanceKm != null)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 10, vertical: 6),
+                                        decoration: BoxDecoration(
+                                          color: AppColors.primary.withOpacity(0.15),
+                                          borderRadius: BorderRadius.circular(20),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(Icons.navigation,
+                                                size: 12, color: AppColors.primary),
+                                            const SizedBox(width: 4),
+                                            Text(
+                                              '${distanceKm.toStringAsFixed(1)} km',
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.bold,
+                                                color: AppColors.primary,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                  ],
+                                ),
+
+                                const SizedBox(height: 10),
+                                const Divider(height: 1),
+                                const SizedBox(height: 10),
+
+                                // Shop Name
+                                Row(
+                                  children: [
+                                    const Icon(Icons.store,
+                                        size: 16, color: AppColors.primary),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        'Shop: ${m.shopName?.isNotEmpty == true ? m.shopName! : 'Auto Workshop'}',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: isDarkMode
+                                              ? Colors.white
+                                              : Colors.black87,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+
+                                // Experience
+                                const SizedBox(height: 6),
+                                Row(
+                                  children: [
+                                    const Icon(Icons.work_history,
+                                        size: 16, color: Colors.orange),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      'Experience: ${m.experience != null ? "${m.experience} Years" : "Not specified"}',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: isDarkMode
+                                            ? Colors.white70
+                                            : Colors.grey[800],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+
+                                // Phone
+                                if (m.phone.isNotEmpty) ...[
+                                  const SizedBox(height: 6),
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.phone,
+                                          size: 16, color: Colors.green),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        'Phone: ${m.phone}',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: isDarkMode
+                                              ? Colors.white70
+                                              : Colors.grey[800],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+
+                                // Bio / About
+                                if (m.bio?.isNotEmpty == true) ...[
+                                  const SizedBox(height: 6),
+                                  Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      const Icon(Icons.notes,
+                                          size: 16, color: Colors.blue),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          'Bio: ${m.bio!}',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontStyle: FontStyle.italic,
+                                            color: isDarkMode
+                                                ? Colors.white70
+                                                : Colors.grey[700],
+                                          ),
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+
+                                // Specialities / Skills
+                                if (m.skills != null && m.skills!.isNotEmpty) ...[
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    'Specialities:',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                      color: isDarkMode
+                                          ? Colors.white70
+                                          : Colors.grey[800],
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    children: m.skills!
+                                        .map((skill) => Container(
+                                              padding: const EdgeInsets.symmetric(
+                                                  horizontal: 8, vertical: 3),
+                                              decoration: BoxDecoration(
+                                                color: isDarkMode
+                                                    ? Colors.grey[800]
+                                                    : Colors.blue[50],
+                                                borderRadius:
+                                                    BorderRadius.circular(6),
+                                                border: Border.all(
+                                                    color: Colors.blue
+                                                        .withOpacity(0.3)),
+                                              ),
+                                              child: Text(
+                                                skill,
+                                                style: const TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w500,
+                                                  color: AppColors.primary,
+                                                ),
+                                              ),
+                                            ))
+                                        .toList(),
+                                  ),
+                                ],
+
+                                const SizedBox(height: 12),
+
+                                // Action Buttons
+                                Row(
+                                  children: [
+                                    if (lat != null && lng != null) ...[
+                                      Expanded(
+                                        child: OutlinedButton.icon(
+                                          onPressed: () {
+                                            Navigator.pop(ctx);
+                                            if (_mapController != null) {
+                                              _mapController!.animateCamera(
+                                                CameraUpdate.newLatLngZoom(
+                                                    LatLng(lat, lng), 16.0),
+                                              );
+                                            }
+                                            _showMechanicDetails(m);
+                                          },
+                                          icon: const Icon(Icons.map, size: 16),
+                                          label: const Text('View on Map',
+                                              style: TextStyle(fontSize: 12)),
+                                          style: OutlinedButton.styleFrom(
+                                            foregroundColor: AppColors.primary,
+                                            side: const BorderSide(
+                                                color: AppColors.primary),
+                                            padding: const EdgeInsets.symmetric(
+                                                vertical: 8),
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                    ],
+                                    if (m.phone.isNotEmpty) ...[
+                                      Expanded(
+                                        child: ElevatedButton.icon(
+                                          onPressed: () =>
+                                              _callMechanic(m.phone),
+                                          icon: const Icon(Icons.phone,
+                                              size: 16),
+                                          label: const Text('Call',
+                                              style: TextStyle(fontSize: 12)),
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: Colors.green,
+                                            foregroundColor: Colors.white,
+                                            padding: const EdgeInsets.symmetric(
+                                                vertical: 8),
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                    ],
+                                    Expanded(
+                                      child: ElevatedButton.icon(
+                                        onPressed: () {
+                                          Navigator.pop(ctx);
+                                          _chatWithMechanic(m);
+                                        },
+                                        icon: const Icon(Icons.chat, size: 16),
+                                        label: const Text('Chat',
+                                            style: TextStyle(fontSize: 12)),
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: AppColors.primary,
+                                          foregroundColor: Colors.white,
+                                          padding:
+                                              const EdgeInsets.symmetric(vertical: 8),
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
             ),
           );
         },
       );
     } catch (e) {
       debugPrint('Error searching mechanics: $e');
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('Error: $e')));
+      }
     }
   }
 
@@ -553,7 +999,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
       final mechanicsData = await ServiceRequestService().getNearbyMechanics(
         latitude: location.latitude!,
         longitude: location.longitude!,
-        radiusKm: 50, // 50km radius
+        radiusKm: 30.0,
       );
 
       final mechanics =
@@ -564,20 +1010,24 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
 
       for (var mechanic in mechanics) {
         if (mechanic.location != null) {
-          final lat = mechanic.location!['lat'] as double?;
-          final lng = mechanic.location!['lng'] as double?;
+          final latRaw = mechanic.location!['lat'] ?? mechanic.location!['latitude'];
+          final lngRaw = mechanic.location!['lng'] ?? mechanic.location!['longitude'];
+          final lat = latRaw != null ? double.tryParse(latRaw.toString()) : null;
+          final lng = lngRaw != null ? double.tryParse(lngRaw.toString()) : null;
 
-          if (lat != null && lng != null) {
+          if (lat != null && lng != null && (lat != 0.0 || lng != 0.0)) {
             markers.add(
               Marker(
                 markerId: MarkerId('mechanic_${mechanic.id}'),
                 position: LatLng(lat, lng),
                 icon: BitmapDescriptor.defaultMarkerWithHue(
-                  BitmapDescriptor.hueBlue, // Blue for mechanics
+                  BitmapDescriptor.hueOrange, // Orange marker for mechanics
                 ),
                 infoWindow: InfoWindow(
-                  title: mechanic.shopName ?? mechanic.name,
-                  snippet: 'Tap for details',
+                  title: mechanic.shopName?.isNotEmpty == true
+                      ? mechanic.shopName!
+                      : (mechanic.name.isNotEmpty ? mechanic.name : 'Mechanic'),
+                  snippet: mechanic.phone.isNotEmpty ? 'Phone: ${mechanic.phone}' : 'Tap for details',
                 ),
                 onTap: () => _showMechanicDetails(mechanic),
               ),
@@ -746,6 +1196,17 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                   Icons.work,
                   'Experience',
                   '${mechanic.experience} years',
+                  isDarkMode,
+                ),
+                const SizedBox(height: 12),
+              ],
+
+              // Bio / About
+              if (mechanic.bio != null && mechanic.bio!.isNotEmpty) ...[
+                _buildInfoRow(
+                  Icons.notes,
+                  'About / Bio',
+                  mechanic.bio!,
                   isDarkMode,
                 ),
                 const SizedBox(height: 12),
@@ -1037,6 +1498,166 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
           ],
         ),
       ),
+    );
+  }
+  void _showServiceRequestsSelector(BuildContext context, String clientId) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        final isDarkMode = Theme.of(context).brightness == Brightness.dark;
+        return Container(
+          height: MediaQuery.of(context).size.height * 0.75,
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Select Service Request',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: isDarkMode ? Colors.white : Colors.black,
+                    ),
+                  ),
+                  IconButton(
+                    icon: Icon(Icons.close,
+                        color: isDarkMode ? Colors.white70 : Colors.black87),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+              const Divider(),
+              Expanded(
+                child: StreamBuilder<QuerySnapshot>(
+                  stream: FirebaseFirestore.instance
+                      .collection('serviceRequests')
+                      .where('client_id', isEqualTo: clientId)
+                      .snapshots(),
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                      return const Center(
+                        child: Text('No service requests found'),
+                      );
+                    }
+
+                    // Sort from most recent to oldest
+                    final docs = snapshot.data!.docs.toList();
+                    docs.sort((a, b) {
+                      final aData = a.data() as Map<String, dynamic>;
+                      final bData = b.data() as Map<String, dynamic>;
+                      final aTime = aData['created_at'] as Timestamp?;
+                      final bTime = bData['created_at'] as Timestamp?;
+                      if (aTime == null || bTime == null) return 0;
+                      return bTime.compareTo(aTime);
+                    });
+
+                    return ListView.separated(
+                      itemCount: docs.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      itemBuilder: (context, index) {
+                        final doc = docs[index];
+                        final data = doc.data() as Map<String, dynamic>;
+                        final title = data['problem_description'] ??
+                            'Service Request';
+                        final status = data['status'] ?? 'pending';
+                        final createdAt =
+                            (data['created_at'] as Timestamp?)?.toDate();
+                        final dateStr = createdAt != null
+                            ? DateFormat('MMM dd, yyyy • hh:mm a')
+                                .format(createdAt)
+                            : '';
+
+                        return Card(
+                          elevation: 2,
+                          color: isDarkMode ? const Color(0xFF2C2C2E) : Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 8),
+                            title: Text(
+                              title,
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: isDarkMode ? Colors.white : Colors.black,
+                              ),
+                            ),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const SizedBox(height: 4),
+                                Text(
+                                  dateStr,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: isDarkMode
+                                        ? Colors.white70
+                                        : Colors.black54,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: status == 'pending'
+                                        ? Colors.orange[100]
+                                        : (status == 'accepted' ||
+                                                status == 'in_progress'
+                                            ? Colors.blue[100]
+                                            : Colors.green[100]),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    status.toUpperCase().replaceAll('_', ' '),
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                      color: status == 'pending'
+                                          ? Colors.orange[900]
+                                          : (status == 'accepted' ||
+                                                  status == 'in_progress'
+                                              ? Colors.blue[900]
+                                              : Colors.green[900]),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            trailing: Icon(Icons.chevron_right,
+                                color: isDarkMode
+                                    ? Colors.white70
+                                    : Colors.black54),
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              setState(() {
+                                _currentIndex = 0;
+                                _hasActiveRequest = true;
+                              });
+                            },
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 

@@ -134,8 +134,10 @@ class LocationService {
     final h = math.sin(dLat / 2) * math.sin(dLat / 2) +
         math.cos(lat1) * math.cos(lat2) * math.sin(dLng / 2) * math.sin(dLng / 2);
 
-    final c = 2 * math.atan2(math.sqrt(h), math.sqrt(1 - h));
-    return R * c;
+    final clampedH = math.min(1.0, math.max(0.0, h));
+    final c = 2 * math.atan2(math.sqrt(clampedH), math.sqrt(1 - clampedH));
+    final dist = R * c;
+    return dist.isNaN ? 0.0 : dist;
   }
 
   double _degToRad(double deg) => deg * (math.pi / 180);

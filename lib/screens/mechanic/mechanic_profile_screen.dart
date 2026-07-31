@@ -94,13 +94,15 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
           _offersCargo = profile['offers_cargo'] == true;
 
         final locMap = profile['location'];
-        if (locMap is Map<String, dynamic> &&
-            locMap['lat'] != null &&
-            locMap['lng'] != null) {
-          final lat = double.tryParse(locMap['lat'].toString()) ?? 0.0;
-          final lng = double.tryParse(locMap['lng'].toString()) ?? 0.0;
-          if (lat != 0.0 || lng != 0.0) {
-            _pickedLocation = LatLng(lat, lng);
+        if (locMap is Map<String, dynamic>) {
+          final latRaw = locMap['lat'] ?? locMap['latitude'];
+          final lngRaw = locMap['lng'] ?? locMap['longitude'];
+          if (latRaw != null && lngRaw != null) {
+            final lat = double.tryParse(latRaw.toString()) ?? 0.0;
+            final lng = double.tryParse(lngRaw.toString()) ?? 0.0;
+            if (lat != 0.0 || lng != 0.0) {
+              _pickedLocation = LatLng(lat, lng);
+            }
           }
         }
 
@@ -144,7 +146,7 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
   }
 
   Future<void> _saveProfile() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (_formKey.currentState != null && !_formKey.currentState!.validate()) return;
 
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
     setState(() => _isSaving = true);
@@ -161,7 +163,10 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
         if (_pickedLocation != null)
           'location': {
             'lat': _pickedLocation!.latitude,
-            'lng': _pickedLocation!.longitude
+            'lng': _pickedLocation!.longitude,
+            'latitude': _pickedLocation!.latitude,
+            'longitude': _pickedLocation!.longitude,
+            'updated_at': FieldValue.serverTimestamp(),
           },
         'is_available': _isAvailable,
         'skills': _selectedSkills,
@@ -476,9 +481,47 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
           _buildMenuItem(
             context,
             'Location & Address',
-            subtitle: 'Update your shop location',
+            subtitle: 'Update your shop location & custom coordinates',
             icon: Icons.location_on_outlined,
             onTap: () => _showLocationDialog(context, isDarkMode),
+            isDarkMode: isDarkMode,
+          ),
+          _buildMenuItem(
+            context,
+            'Account Approval Status',
+            subtitle: (authProvider.userProfile?['approval_status'] == 'pending')
+                ? 'Pending Admin Verification'
+                : 'Approved (Active)',
+            icon: Icons.verified_user_outlined,
+            iconColor: (authProvider.userProfile?['approval_status'] == 'pending')
+                ? AppColors.warning
+                : AppColors.success,
+            trailing: PopupMenuButton<String>(
+              icon: const Icon(Icons.arrow_drop_down),
+              onSelected: (String status) async {
+                await authProvider.updateProfile({'approval_status': status});
+                await authProvider.refreshUserProfile();
+                if (mounted) {
+                  setState(() {});
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Approval status updated to $status'),
+                      backgroundColor: AppColors.primary,
+                    ),
+                  );
+                }
+              },
+              itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
+                const PopupMenuItem<String>(
+                  value: 'approved',
+                  child: Text('Approved (Active)'),
+                ),
+                const PopupMenuItem<String>(
+                  value: 'pending',
+                  child: Text('Pending (Restricted)'),
+                ),
+              ],
+            ),
             isDarkMode: isDarkMode,
           ),
           _buildMenuItem(
@@ -812,50 +855,131 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
   }
 
   void _showLocationDialog(BuildContext context, bool isDarkMode) {
+    final latController = TextEditingController(
+      text: _pickedLocation != null ? _pickedLocation!.latitude.toString() : '',
+    );
+    final lngController = TextEditingController(
+      text: _pickedLocation != null ? _pickedLocation!.longitude.toString() : '',
+    );
+
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-        backgroundColor: Colors.white,
-        title: const Text('Update Location',
-            style: TextStyle(color: Colors.black, fontSize: 24)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: _addressController,
-              maxLines: 2,
-              decoration: const InputDecoration(
-                labelText: 'Address',
-                hintText: 'Enter your shop address',
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        backgroundColor: isDarkMode ? AppColors.darkCard : Colors.white,
+        title: Text(
+          'Update Location & Coordinates',
+          style: TextStyle(
+            color: isDarkMode ? Colors.white : Colors.black,
+            fontSize: 20,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: _addressController,
+                maxLines: 2,
+                style: TextStyle(color: isDarkMode ? Colors.white : Colors.black),
+                decoration: const InputDecoration(
+                  labelText: 'Shop Address',
+                  hintText: 'Enter your shop address',
+                  border: OutlineInputBorder(),
+                  prefixIcon: Icon(Icons.location_on_outlined),
+                ),
               ),
-            ),
-            const SizedBox(height: 20),
-            ElevatedButton.icon(
-              onPressed: () {
-                Navigator.pop(context);
-                _useCurrentLocation();
-              },
-              icon: const Icon(Icons.my_location, color: Colors.white),
-              label: const Text('Use Current Location'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.success,
-                foregroundColor: Colors.white,
+              const SizedBox(height: 16),
+              const Text(
+                'Custom Coordinates (Lat / Lng)',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
               ),
-            ),
-          ],
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: latController,
+                      keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true, signed: true),
+                      style: TextStyle(
+                          color: isDarkMode ? Colors.white : Colors.black),
+                      decoration: const InputDecoration(
+                        labelText: 'Latitude',
+                        hintText: 'e.g. 33.9946',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: lngController,
+                      keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true, signed: true),
+                      style: TextStyle(
+                          color: isDarkMode ? Colors.white : Colors.black),
+                      decoration: const InputDecoration(
+                        labelText: 'Longitude',
+                        hintText: 'e.g. 72.9106',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () async {
+                    Navigator.pop(context);
+                    await _useCurrentLocation();
+                    if (mounted) {
+                      _showLocationDialog(context, isDarkMode);
+                    }
+                  },
+                  icon: const Icon(Icons.my_location, color: Colors.white),
+                  label: const Text('Use Current GPS Location'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.success,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel', style: TextStyle(color: Colors.black)),
+            child: Text('Cancel',
+                style:
+                    TextStyle(color: isDarkMode ? Colors.white70 : Colors.black87)),
           ),
           ElevatedButton(
-            onPressed: () {
+            onPressed: () async {
+              final lat = double.tryParse(latController.text.trim());
+              final lng = double.tryParse(lngController.text.trim());
+              if (lat != null && lng != null) {
+                setState(() {
+                  _pickedLocation = LatLng(lat, lng);
+                });
+              }
               Navigator.pop(context);
-              _saveProfile();
+              await _saveProfile();
             },
-            child: const Text('Save', style: TextStyle(color: Colors.white)),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Save Location'),
           ),
         ],
       ),

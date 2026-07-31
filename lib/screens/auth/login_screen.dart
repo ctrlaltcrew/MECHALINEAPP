@@ -112,11 +112,28 @@ class _LoginScreenState extends State<LoginScreen> {
                     decoration: BoxDecoration(
                       color: AppColors.primary,
                       borderRadius: BorderRadius.circular(16),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.1),
+                          blurRadius: 10,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
                     ),
-                    child: const Icon(
-                      Icons.build_rounded,
-                      size: 48,
-                      color: Colors.white,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: Image.asset(
+                        'assets/icons/app_icon.png',
+                        width: 80,
+                        height: 80,
+                        fit: BoxFit.cover,
+                        errorBuilder: (context, error, stackTrace) =>
+                            const Icon(
+                          Icons.build_rounded,
+                          size: 48,
+                          color: Colors.white,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -414,7 +431,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     controller: cnicController,
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
-                      labelText: '13-Digit CNIC',
+                      labelText: 'CNIC Number (Optional)',
                       hintText: 'Enter CNIC without dashes',
                       border: OutlineInputBorder(),
                       prefixIcon: Icon(Icons.credit_card),
@@ -457,55 +474,18 @@ class _LoginScreenState extends State<LoginScreen> {
                   return;
                 }
 
-                if (selectedType == AppConstants.userTypeMechanic) {
-                  if (cnic.isEmpty) {
-                    setState(() {
-                      errorMessage = 'CNIC is required';
-                    });
-                    return;
-                  }
-                  if (cnic.length != 13 || int.tryParse(cnic) == null) {
-                    setState(() {
-                      errorMessage = 'CNIC must be exactly 13 digits';
-                    });
-                    return;
-                  }
-
-                  // Verify CNIC uniqueness
-                  setState(() {
-                    isLoading = true;
-                    errorMessage = null;
-                  });
-
-                  try {
-                    final query = await FirebaseFirestore.instance
-                        .collection('users')
-                        .where('cnic', isEqualTo: cnic)
-                        .get();
-                    if (query.docs.isNotEmpty) {
-                      setState(() {
-                        isLoading = false;
-                        errorMessage = 'This CNIC is already registered to another user';
-                      });
-                      return;
-                    }
-                  } catch (e) {
-                    setState(() {
-                      isLoading = false;
-                      errorMessage = 'Error checking CNIC: $e';
-                    });
-                    return;
-                  }
-                }
-
                 Navigator.pop(context);
                 final authProvider = context.read<AuthProvider>();
                 final success = await authProvider.completeGoogleSignUp(
                   userType: selectedType,
                   phone: phone,
                   password: password.isNotEmpty ? password : null,
-                  cnic: selectedType == AppConstants.userTypeMechanic ? cnic : null,
+                  cnic: cnic.isNotEmpty ? cnic : null,
                 );
+
+                if (selectedType == AppConstants.userTypeMechanic) {
+                  await authProvider.updateProfile({'approval_status': 'approved'});
+                }
 
                 if (!mounted) return;
 
