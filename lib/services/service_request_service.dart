@@ -148,6 +148,8 @@ class ServiceRequestService {
     DateTime? scheduledTime,
     bool needsCargo = false,
     double? cargoDistance,
+    String? targetMechanicId,
+    String? targetMechanicName,
   }) async {
     final uid = _auth.currentUser?.uid;
     if (uid == null) throw Exception('Not authenticated');
@@ -162,6 +164,8 @@ class ServiceRequestService {
       'status': 'pending',
       'needs_cargo': needsCargo,
       if (cargoDistance != null) 'cargo_distance': cargoDistance,
+      if (targetMechanicId != null) 'target_mechanic_id': targetMechanicId,
+      if (targetMechanicName != null) 'target_mechanic_name': targetMechanicName,
       'created_at': FieldValue.serverTimestamp(),
       if (scheduledTime != null)
         'scheduled_time': Timestamp.fromDate(scheduledTime),
@@ -190,6 +194,7 @@ class ServiceRequestService {
         latitude: latitude,
         longitude: longitude,
         address: address,
+        targetMechanicId: targetMechanicId,
       );
     } catch (e) {
       debugPrint('Error sending notifications: $e');
@@ -363,9 +368,9 @@ class ServiceRequestService {
   Future<List<ServiceRequest>> getNearbyServiceRequests({
     required double latitude,
     required double longitude,
-    double radiusKm = 30.0,
+    double radiusKm = 50.0,
   }) async {
-    // Firestore doesn't support geo queries natively; use GeoFlutterFire or filter client-side.
+    final currentMechanicId = _auth.currentUser?.uid;
     final snap = await _db
         .collection('serviceRequests')
         .where('status', isEqualTo: 'pending')
@@ -384,6 +389,15 @@ class ServiceRequestService {
         if (data['mechanic_id'] != null &&
             data['mechanic_id'].toString().isNotEmpty) {
           continue;
+        }
+
+        // Direct Service Request Filtering:
+        // If request is targeted to a specific shop, ONLY that shop should see it!
+        final targetMechanicId = data['target_mechanic_id']?.toString();
+        if (targetMechanicId != null && targetMechanicId.isNotEmpty) {
+          if (currentMechanicId == null || targetMechanicId != currentMechanicId) {
+            continue; // Skip this request for other mechanics
+          }
         }
 
         // Get request location

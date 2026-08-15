@@ -1,263 +1,323 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:mechaline/screens/auth/login_screen.dart';
 import 'package:mechaline/screens/auth/register_screen.dart';
 import 'package:mechaline/utils/constants.dart';
+import 'package:mechaline/widgets/app_button.dart';
+import 'package:mechaline/widgets/app_logo.dart';
 
-class OnboardingScreen extends StatefulWidget {
+class OnboardingScreen extends StatelessWidget {
   const OnboardingScreen({super.key});
-
-  @override
-  State<OnboardingScreen> createState() => _OnboardingScreenState();
-}
-
-class _OnboardingScreenState extends State<OnboardingScreen> {
-  final PageController _pageController = PageController();
-  int _currentPage = 0;
-
-  final List<Map<String, String>> _onboardingData = [
-    {
-      'title': 'Welcome to MechaLine',
-      'description':
-          'Connect with skilled mechanics on-demand for all your vehicle repair needs.',
-      'image': 'assets/images/onboarding_1.png',
-    },
-    {
-      'title': 'Real-time Tracking',
-      'description':
-          'Track your mechanic\'s location in real-time and get accurate arrival estimates.',
-      'image': 'assets/images/onboarding_2.png',
-    },
-    {
-      'title': 'In-app Chat',
-      'description':
-          'Communicate directly with your mechanic through our secure in-app messaging.',
-      'image': 'assets/images/onboarding_3.png',
-    },
-    {
-      'title': 'Ratings & Reviews',
-      'description':
-          'Choose the best mechanics based on ratings and reviews from other users.',
-      'image': 'assets/images/onboarding_4.png',
-    },
-  ];
-
-  @override
-  void dispose() {
-    _pageController.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
+      backgroundColor: isDarkMode ? AppColors.darkBackground : AppColors.lightBackground,
       body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: PageView.builder(
-                controller: _pageController,
-                onPageChanged: (index) {
-                  setState(() {
-                    _currentPage = index;
-                  });
-                },
-                itemCount: _onboardingData.length,
-                itemBuilder: (context, index) {
-                  return OnboardingPage(
-                    title: _onboardingData[index]['title']!,
-                    description: _onboardingData[index]['description']!,
-                    image: _onboardingData[index]['image']!,
-                  );
-                },
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24.0),
-              child: Column(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
+          child: Column(
+            children: [
+              const SizedBox(height: 8),
+
+              // Figma Header: Red Circular Logo + "Mechaline" Text (Frame onboarding 2)
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  // Page indicator
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: List.generate(
-                      _onboardingData.length,
-                      (index) => Container(
-                        margin: const EdgeInsets.symmetric(horizontal: 4),
-                        width: _currentPage == index ? 24 : 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          color: _currentPage == index
-                              ? AppColors.primary
-                              : AppColors.lightBackground,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                      ),
+                  const AppLogo(size: 34),
+                  const SizedBox(width: 10),
+                  Text(
+                    'Mechaline',
+                    style: TextStyle(
+                      fontSize: 32,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: -0.5,
+                      color: isDarkMode ? Colors.white : AppColors.textPrimary,
                     ),
                   ),
-                  const SizedBox(height: 32),
-                  // Navigation buttons
-                  Row(
-                    children: [
-                      if (_currentPage > 0)
-                        Expanded(
-                          child: ElevatedButton(
-                            onPressed: () {
-                              _pageController.previousPage(
-                                duration: const Duration(milliseconds: 300),
-                                curve: Curves.easeInOut,
-                              );
-                            },
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.transparent,
-                              foregroundColor: AppColors.primary,
-                              elevation: 0,
-                              padding: const EdgeInsets.symmetric(vertical: 16),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                side: BorderSide(color: AppColors.primary),
-                              ),
-                            ),
-                            child: const Text('Previous'),
-                          ),
-                        ),
-                      if (_currentPage > 0) const SizedBox(width: 16),
-                      Expanded(
-                        child: ElevatedButton(
-                          onPressed: () {
-                            if (_currentPage < _onboardingData.length - 1) {
-                              _pageController.nextPage(
-                                duration: const Duration(milliseconds: 300),
-                                curve: Curves.easeInOut,
-                              );
-                            } else {
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => const AuthChoiceScreen(),
-                                ),
-                              );
-                            }
-                          },
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.primary,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                          ),
-                          child: Text(
-                            _currentPage < _onboardingData.length - 1
-                                ? 'Next'
-                                : 'Get Started',
-                          ),
-                        ),
+                ],
+              ),
+
+              const SizedBox(height: 24),
+
+              // Figma Center Map Card / Illustration
+              Expanded(
+                child: Container(
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: isDarkMode ? AppColors.darkCard : const Color(0xFFEBF3FA),
+                    borderRadius: BorderRadius.circular(30),
+                    border: Border.all(
+                      color: isDarkMode ? Colors.white10 : AppColors.lightBorder,
+                      width: 1,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.06),
+                        blurRadius: 20,
+                        offset: const Offset(0, 6),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 16),
-                  // Skip button
-                  if (_currentPage < _onboardingData.length - 1)
-                    TextButton(
-                      onPressed: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const AuthChoiceScreen(),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(30),
+                    child: Stack(
+                      children: [
+                        // Map SVG Background Illustration
+                        Positioned.fill(
+                          child: SvgPicture.asset(
+                            'assets/images/map.svg',
+                            fit: BoxFit.cover,
                           ),
-                        );
-                      },
-                      child: Text(
-                        'Skip',
-                        style: TextStyle(
-                          color: isDarkMode ? Colors.white70 : Colors.black54,
                         ),
-                      ),
+
+                        // Mechanic Pin 1 (Top Left)
+                        Positioned(
+                          left: 60,
+                          top: 50,
+                          child: _buildMapPin(
+                            label: 'Auto Spot',
+                            rating: '4.9',
+                            iconColor: AppColors.primary,
+                          ),
+                        ),
+
+                        // Mechanic Pin 2 (Right Center)
+                        Positioned(
+                          right: 40,
+                          top: 110,
+                          child: _buildMapPin(
+                            label: 'Mech Pro',
+                            rating: '4.8',
+                            iconColor: const Color(0xFF1C1C1C),
+                          ),
+                        ),
+
+                        // User Location Pin (Bottom Center)
+                        Positioned(
+                          left: 110,
+                          bottom: 45,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF1C1C1C),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: const Text(
+                                  'Your Location',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Container(
+                                width: 22,
+                                height: 22,
+                                decoration: BoxDecoration(
+                                  color: AppColors.primary,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: Colors.white, width: 3),
+                                  boxShadow: const [
+                                    BoxShadow(
+                                      color: Colors.black26,
+                                      blurRadius: 6,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        // Floating Info Pill at Bottom
+                        Positioned(
+                          left: 20,
+                          right: 20,
+                          bottom: 12,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: isDarkMode ? AppColors.darkCard : Colors.white,
+                              borderRadius: BorderRadius.circular(16),
+                              boxShadow: const [
+                                BoxShadow(
+                                  color: Colors.black12,
+                                  blurRadius: 10,
+                                  offset: Offset(0, 3),
+                                ),
+                              ],
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: const BoxDecoration(
+                                    color: Color(0xFFFEE2E2),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(
+                                    Icons.near_me_rounded,
+                                    color: AppColors.primary,
+                                    size: 18,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        'Nearby Mechanics',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13,
+                                          color: isDarkMode ? Colors.white : AppColors.textPrimary,
+                                        ),
+                                      ),
+                                      const Text(
+                                        '3 verified workshops within 2 km',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: AppColors.lightTextSecondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  const SizedBox(height: 16),
-                ],
+                  ),
+                ),
               ),
-            ),
-          ],
+
+              const SizedBox(height: 24),
+
+              // Figma Typography: "Welcome To Mechaline" & Subtitle
+              Text(
+                'Welcome To\nMechaline',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 34,
+                  fontWeight: FontWeight.bold,
+                  color: isDarkMode ? Colors.white : AppColors.textPrimary,
+                  height: 1.15,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'Find Your Trusted Mechanics Through\nMechaline Platfrom',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  color: isDarkMode ? Colors.white70 : AppColors.textPrimary,
+                  height: 1.35,
+                ),
+              ),
+
+              const SizedBox(height: 24),
+
+              // Prominent Dark Pill Button: Sign In
+              AppButton(
+                label: 'Sign In',
+                variant: AppButtonVariant.primary,
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const LoginScreen(),
+                    ),
+                  );
+                },
+              ),
+
+              const SizedBox(height: 12),
+
+              // Prominent White Pill Button: Sign Up
+              AppButton(
+                label: 'Sign Up',
+                variant: AppButtonVariant.outline,
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const RegisterScreen(),
+                    ),
+                  );
+                },
+              ),
+
+              const SizedBox(height: 12),
+            ],
+          ),
         ),
       ),
     );
   }
-}
 
-class OnboardingPage extends StatelessWidget {
-  final String title;
-  final String description;
-  final String image;
-
-  const OnboardingPage({
-    super.key,
-    required this.title,
-    required this.description,
-    required this.image,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-
-    return Padding(
-      padding: const EdgeInsets.all(24.0),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          // Image
-          Container(
-            width: 280,
-            height: 280,
-            decoration: BoxDecoration(
-              color: isDarkMode ? AppColors.darkCard : AppColors.lightCard,
-              borderRadius: BorderRadius.circular(20),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.1),
-                  blurRadius: 10,
-                  offset: const Offset(0, 5),
-                ),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(20),
-              child: Image.asset(
-                image,
-                fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) {
-                  return Center(
-                    child: Icon(
-                      Icons.image,
-                      size: 100,
-                      color: isDarkMode ? Colors.white30 : Colors.black12,
-                    ),
-                  );
-                },
+  Widget _buildMapPin({
+    required String label,
+    required String rating,
+    required Color iconColor,
+  }) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            boxShadow: const [
+              BoxShadow(
+                color: Colors.black12,
+                blurRadius: 6,
+                offset: Offset(0, 2),
               ),
-            ),
+            ],
           ),
-          const SizedBox(height: 40),
-          Text(
-            title,
-            style: TextStyle(
-              fontSize: 28,
-              fontWeight: FontWeight.bold,
-              color: isDarkMode ? Colors.white : Colors.black,
-            ),
-            textAlign: TextAlign.center,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF1E1E1E),
+                ),
+              ),
+              const SizedBox(width: 4),
+              const Icon(Icons.star, color: Colors.amber, size: 11),
+              Text(
+                rating,
+                style: const TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF6B7280),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 16),
-          Text(
-            description,
-            style: TextStyle(
-              fontSize: 16,
-              color: isDarkMode ? Colors.white70 : Colors.black54,
-            ),
-            textAlign: TextAlign.center,
-          ),
-        ],
-      ),
+        ),
+        const SizedBox(height: 2),
+        Icon(
+          Icons.location_on_rounded,
+          color: iconColor,
+          size: 28,
+        ),
+      ],
     );
   }
 }
@@ -270,57 +330,38 @@ class AuthChoiceScreen extends StatelessWidget {
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
+      backgroundColor: isDarkMode ? AppColors.darkBackground : AppColors.lightBackground,
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(24.0),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              // App logo
-              Container(
-                width: 100,
-                height: 100,
-                decoration: BoxDecoration(
-                  color: AppColors.primary,
-                  borderRadius: BorderRadius.circular(20),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppColors.lightBackground,
-                      blurRadius: 15,
-                      offset: const Offset(0, 5),
-                    ),
-                  ],
-                ),
-                child: const Center(
-                  child: Icon(
-                    Icons.build_rounded,
-                    size: 60,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 40),
+              // Logo
+              const AppLogo(size: 80),
+              const SizedBox(height: 32),
               Text(
-                'Welcome to ${AppConstants.appName}',
+                'Welcome To Mechaline',
                 style: TextStyle(
-                  fontSize: 28,
+                  fontSize: 32,
                   fontWeight: FontWeight.bold,
-                  color: isDarkMode ? Colors.white : Colors.black,
+                  color: isDarkMode ? Colors.white : AppColors.textPrimary,
                 ),
                 textAlign: TextAlign.center,
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
               Text(
-                'Sign in or create an account to get started',
+                'Find Your Trusted Mechanics Through Mechaline Platform',
                 style: TextStyle(
                   fontSize: 16,
-                  color: isDarkMode ? Colors.white70 : Colors.black54,
+                  color: isDarkMode ? Colors.white70 : AppColors.lightTextSecondary,
                 ),
                 textAlign: TextAlign.center,
               ),
-              const SizedBox(height: 60),
-              // Login button
-              ElevatedButton(
+              const SizedBox(height: 48),
+              AppButton(
+                label: 'Sign In',
+                variant: AppButtonVariant.primary,
                 onPressed: () {
                   Navigator.of(context).push(
                     MaterialPageRoute(
@@ -328,23 +369,11 @@ class AuthChoiceScreen extends StatelessWidget {
                     ),
                   );
                 },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primary,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  minimumSize: const Size(double.infinity, 56),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                child: const Text(
-                  'Login',
-                  style: TextStyle(fontSize: 18),
-                ),
               ),
               const SizedBox(height: 16),
-              // Register button
-              ElevatedButton(
+              AppButton(
+                label: 'Create Account',
+                variant: AppButtonVariant.outline,
                 onPressed: () {
                   Navigator.of(context).push(
                     MaterialPageRoute(
@@ -352,21 +381,6 @@ class AuthChoiceScreen extends StatelessWidget {
                     ),
                   );
                 },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.transparent,
-                  foregroundColor: AppColors.primary,
-                  elevation: 0,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  minimumSize: const Size(double.infinity, 56),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    side: BorderSide(color: AppColors.primary),
-                  ),
-                ),
-                child: const Text(
-                  'Create Account',
-                  style: TextStyle(fontSize: 18),
-                ),
               ),
             ],
           ),

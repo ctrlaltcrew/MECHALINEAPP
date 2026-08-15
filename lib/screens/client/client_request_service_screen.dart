@@ -1,17 +1,26 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:provider/provider.dart';
 
+import 'package:mechaline/models/user.dart' as app_models;
+import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/screens/client/client_dashboard_screen.dart';
 import 'package:mechaline/services/location_service.dart';
 import 'package:mechaline/services/service_request_service.dart';
 import 'package:mechaline/utils/constants.dart';
-import 'package:mechaline/widgets/custom_text_field.dart';
 
 class ClientRequestServiceScreen extends StatefulWidget {
-  const ClientRequestServiceScreen({super.key});
+  final app_models.User? targetMechanic;
+  final List<String>? preselectedServices;
+
+  const ClientRequestServiceScreen({
+    super.key,
+    this.targetMechanic,
+    this.preselectedServices,
+  });
 
   @override
   State<ClientRequestServiceScreen> createState() =>
@@ -21,20 +30,23 @@ class ClientRequestServiceScreen extends StatefulWidget {
 class _ClientRequestServiceScreenState
     extends State<ClientRequestServiceScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _titleController = TextEditingController();
-  final _descriptionController = TextEditingController();
+  final _nameController = TextEditingController();
+  final _phoneController = TextEditingController();
   final _addressController = TextEditingController();
+  final _descriptionController = TextEditingController();
+  final _titleController = TextEditingController();
   final ImagePicker _imagePicker = ImagePicker();
 
   GoogleMapController? _mapController;
   List<File> _selectedImages = [];
   DateTime? _scheduledTime;
   bool _isScheduled = false;
-  bool _needsCargo = false; // Cargo service toggle
+  bool _needsCargo = false;
 
-  // Location and mechanics tracking
   LatLng? _currentLocation;
   Set<Marker> _markers = {};
+  Set<Polyline> _polylines = {};
+  BitmapDescriptor? _wrenchPinIcon;
   bool _isLoadingMechanics = false;
 
   @override
@@ -42,15 +54,79 @@ class _ClientRequestServiceScreenState
     super.initState();
     _initLocation();
     _loadNearbyMechanics();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final authProvider = Provider.of<AuthProvider>(context, listen: false);
+      final profile = authProvider.userProfile;
+      if (profile != null) {
+        final name = profile['name']?.toString() ?? '';
+        final phone = profile['phone']?.toString() ?? '';
+        if (_nameController.text.isEmpty && name.isNotEmpty) {
+          _nameController.text = name;
+        }
+        if (_phoneController.text.isEmpty && phone.isNotEmpty) {
+          _phoneController.text = phone;
+        }
+      }
+    });
+
+    if (widget.preselectedServices != null && widget.preselectedServices!.isNotEmpty) {
+      _titleController.text = widget.preselectedServices!.first;
+      _descriptionController.text =
+          'Selected Services:\n' + widget.preselectedServices!.map((s) => '• $s').join('\n');
+    } else if (widget.targetMechanic != null) {
+      final shopName = widget.targetMechanic!.shopName?.isNotEmpty == true
+          ? widget.targetMechanic!.shopName!
+          : widget.targetMechanic!.name;
+      _titleController.text = 'Service Request for $shopName';
+    }
   }
 
   @override
   void dispose() {
-    _titleController.dispose();
-    _descriptionController.dispose();
+    _nameController.dispose();
+    _phoneController.dispose();
     _addressController.dispose();
+    _descriptionController.dispose();
+    _titleController.dispose();
     _mapController?.dispose();
     super.dispose();
+  }
+
+  Future<BitmapDescriptor> _createCustomWrenchPinIcon() async {
+    final pictureRecorder = ui.PictureRecorder();
+    final canvas = Canvas(pictureRecorder);
+
+    final bgPaint = Paint()
+      ..color = const Color(0xFF1E1E1E)
+      ..style = PaintingStyle.fill;
+    canvas.drawCircle(const Offset(40, 40), 36, bgPaint);
+
+    final borderPaint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4;
+    canvas.drawCircle(const Offset(40, 40), 36, borderPaint);
+
+    final textPainter = TextPainter(textDirection: ui.TextDirection.ltr);
+    textPainter.text = TextSpan(
+      text: String.fromCharCode(Icons.build_rounded.codePoint),
+      style: TextStyle(
+        fontSize: 34,
+        fontFamily: Icons.build_rounded.fontFamily,
+        package: Icons.build_rounded.fontPackage,
+        color: Colors.white,
+      ),
+    );
+    textPainter.layout();
+    textPainter.paint(
+      canvas,
+      Offset(40 - textPainter.width / 2, 40 - textPainter.height / 2),
+    );
+
+    final img = await pictureRecorder.endRecording().toImage(80, 80);
+    final data = await img.toByteData(format: ui.ImageByteFormat.png);
+    return BitmapDescriptor.bytes(data!.buffer.asUint8List());
   }
 
   Future<void> _initLocation() async {
@@ -63,25 +139,29 @@ class _ClientRequestServiceScreenState
 
       final newLocation = LatLng(location.latitude!, location.longitude!);
 
+      if (_wrenchPinIcon == null) {
+        try {
+          _wrenchPinIcon = await _createCustomWrenchPinIcon();
+        } catch (_) {}
+      }
+
       setState(() {
         _currentLocation = newLocation;
         _addressController.text = address;
 
-        // Add user's current location marker
         _markers.add(Marker(
           markerId: const MarkerId('my_location'),
           position: newLocation,
-          icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueBlue),
+          icon: _wrenchPinIcon ??
+              BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueOrange),
           infoWindow: const InfoWindow(title: 'Your Location'),
         ));
       });
 
-      // Move camera to user's location
       _mapController?.animateCamera(
         CameraUpdate.newLatLngZoom(newLocation, AppConstants.defaultMapZoom),
       );
 
-      // Reload mechanics based on new location
       _loadNearbyMechanics();
     } catch (e) {
       debugPrint('Error initializing location: $e');
@@ -90,83 +170,72 @@ class _ClientRequestServiceScreenState
 
   Future<void> _loadNearbyMechanics() async {
     if (_currentLocation == null) return;
-
     setState(() => _isLoadingMechanics = true);
-
     try {
-      // Query Firestore for nearby mechanics (within 10km radius)
-      final mechanicsSnapshot = await FirebaseFirestore.instance
-          .collection('users')
-          .where('user_type', isEqualTo: AppConstants.userTypeMechanic)
-          .where('is_available', isEqualTo: true)
-          .get();
+      if (_wrenchPinIcon == null) {
+        try {
+          _wrenchPinIcon = await _createCustomWrenchPinIcon();
+        } catch (_) {}
+      }
 
       final newMarkers = <Marker>{
-        // Keep user's location marker
         Marker(
           markerId: const MarkerId('my_location'),
           position: _currentLocation!,
-          icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueBlue),
+          icon: _wrenchPinIcon ??
+              BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueOrange),
           infoWindow: const InfoWindow(title: 'Your Location'),
         ),
       };
-
-      // Add mechanic markers
-      for (var doc in mechanicsSnapshot.docs) {
-        final data = doc.data();
-        final location = data['location'];
-
-        if (location != null &&
-            location['lat'] != null &&
-            location['lng'] != null) {
-          final mechanicLat = double.tryParse(location['lat'].toString());
-          final mechanicLng = double.tryParse(location['lng'].toString());
-
-          if (mechanicLat != null && mechanicLng != null) {
-            final mechanicPos = LatLng(mechanicLat, mechanicLng);
-
-            // Calculate distance to filter nearby mechanics
-            final distance = LocationService().calculateDistance(
-              _currentLocation!,
-              mechanicPos,
-            );
-
-            // Only show mechanics within 10km
-            if (distance <= 10.0) {
-              final mechanicName = data['name'] ?? 'Mechanic';
-              final shopName = data['shop_name'] ?? 'Auto Shop';
-              final rating = data['rating']?.toString() ?? 'New';
-
-              newMarkers.add(Marker(
-                markerId: MarkerId(doc.id),
-                position: mechanicPos,
-                icon: BitmapDescriptor.defaultMarkerWithHue(
-                    BitmapDescriptor.hueRed),
-                infoWindow: InfoWindow(
-                  title: shopName,
-                  snippet:
-                      '$mechanicName • ${distance.toStringAsFixed(1)}km away • ⭐ $rating',
-                ),
-              ));
-            }
-          }
-        }
-      }
 
       setState(() {
         _markers = newMarkers;
         _isLoadingMechanics = false;
       });
     } catch (e) {
-      debugPrint('Error loading nearby mechanics: $e');
+      debugPrint('Error loading mechanics: $e');
       setState(() => _isLoadingMechanics = false);
     }
   }
 
+  Future<void> _showImagePickerModal() async {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.camera_alt, color: AppColors.primary),
+              title: const Text('Take Photo'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _pickImage(ImageSource.camera);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library, color: AppColors.secondary),
+              title: const Text('Choose from Gallery'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _pickImage(ImageSource.gallery);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _pickImage(ImageSource source) async {
     try {
-      final pickedFile =
-          await _imagePicker.pickImage(source: source, imageQuality: 70);
+      final pickedFile = await _imagePicker.pickImage(
+        source: source,
+        imageQuality: 80,
+      );
+
       if (pickedFile != null) {
         setState(() {
           _selectedImages.add(File(pickedFile.path));
@@ -174,33 +243,10 @@ class _ClientRequestServiceScreenState
       }
     } catch (e) {
       debugPrint('Error picking image: $e');
-    }
-  }
-
-  Future<void> _selectDateTime() async {
-    final DateTime? pickedDate = await showDatePicker(
-      context: context,
-      initialDate: DateTime.now().add(const Duration(days: 1)),
-      firstDate: DateTime.now(),
-      lastDate: DateTime.now().add(const Duration(days: 30)),
-    );
-
-    if (pickedDate != null) {
-      final TimeOfDay? pickedTime = await showTimePicker(
-        context: context,
-        initialTime: TimeOfDay.now(),
-      );
-
-      if (pickedTime != null) {
-        setState(() {
-          _scheduledTime = DateTime(
-            pickedDate.year,
-            pickedDate.month,
-            pickedDate.day,
-            pickedTime.hour,
-            pickedTime.minute,
-          );
-        });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error selecting image: $e')),
+        );
       }
     }
   }
@@ -223,17 +269,23 @@ class _ClientRequestServiceScreenState
     );
 
     try {
-      // Calculate cargo distance if cargo is needed
       double? cargoDistance;
       if (_needsCargo && _currentLocation != null) {
-        // For now, use a default distance or calculate to nearest mechanic
-        // You can enhance this to let user pick destination
-        cargoDistance = 5.0; // Default 5km, can be enhanced
+        cargoDistance = 5.0;
       }
 
+      final name = _nameController.text.trim();
+      final phone = _phoneController.text.trim();
+      final issue = _descriptionController.text.trim();
+
+      final fullDescription = 'Client Name: $name\nPhone: $phone\n\nIssue Details:\n$issue';
+      final title = _titleController.text.trim().isNotEmpty
+          ? _titleController.text.trim()
+          : (issue.length > 30 ? '${issue.substring(0, 30)}...' : issue);
+
       await ServiceRequestService().createServiceRequest(
-        title: _titleController.text.trim(),
-        description: _descriptionController.text.trim(),
+        title: title.isNotEmpty ? title : 'Automotive Service Request',
+        description: fullDescription,
         latitude: _currentLocation!.latitude,
         longitude: _currentLocation!.longitude,
         address: _addressController.text.trim(),
@@ -241,10 +293,14 @@ class _ClientRequestServiceScreenState
         scheduledTime: _isScheduled ? _scheduledTime : null,
         needsCargo: _needsCargo,
         cargoDistance: cargoDistance,
+        targetMechanicId: widget.targetMechanic?.id,
+        targetMechanicName: widget.targetMechanic?.shopName?.isNotEmpty == true
+            ? widget.targetMechanic!.shopName!
+            : widget.targetMechanic?.name,
       );
 
       if (mounted) {
-        Navigator.of(context).pop(); // Close loading dialog
+        Navigator.of(context).pop();
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
               content: Text('Service request submitted successfully!')),
@@ -257,7 +313,7 @@ class _ClientRequestServiceScreenState
     } catch (e) {
       debugPrint('Error submitting request: $e');
       if (mounted) {
-        Navigator.of(context).pop(); // Close loading dialog
+        Navigator.of(context).pop();
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Error: $e')),
         );
@@ -270,459 +326,179 @@ class _ClientRequestServiceScreenState
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
+      backgroundColor: isDarkMode ? AppColors.darkBackground : const Color(0xFFF7F7F7),
       appBar: AppBar(
         title: const Text('Request Service'),
         centerTitle: true,
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
         child: Form(
           key: _formKey,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Map view
-              Container(
-                height: 200,
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.1),
-                      blurRadius: 10,
-                      offset: const Offset(0, 5),
+              // Direct Request Banner if Targeted Shop
+              if (widget.targetMechanic != null)
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  margin: const EdgeInsets.only(bottom: 16),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: AppColors.primary.withValues(alpha: 0.4),
                     ),
-                  ],
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
-                  child: Stack(
+                  ),
+                  child: Row(
                     children: [
-                      GoogleMap(
-                        initialCameraPosition: CameraPosition(
-                          target: LatLng(
-                            AppConstants.defaultLatitude,
-                            AppConstants.defaultLongitude,
-                          ),
-                          zoom: AppConstants.defaultMapZoom,
-                        ),
-                        myLocationEnabled: true,
-                        myLocationButtonEnabled: true,
-                        markers: _markers,
-                        onMapCreated: (controller) {
-                          _mapController = controller;
-                          if (isDarkMode) {
-                            controller.setMapStyle(_darkMapStyle);
-                          }
-
-                          // If we already have location, move camera
-                          if (_currentLocation != null) {
-                            controller.animateCamera(
-                              CameraUpdate.newLatLngZoom(
-                                _currentLocation!,
-                                AppConstants.defaultMapZoom,
-                              ),
-                            );
-                          }
-                        },
-                        onTap: (position) {
-                          // User can tap to change location
-                          setState(() {
-                            _currentLocation = position;
-                            _markers.removeWhere(
-                                (m) => m.markerId.value == 'my_location');
-                            _markers.add(Marker(
-                              markerId: const MarkerId('my_location'),
-                              position: position,
-                              icon: BitmapDescriptor.defaultMarkerWithHue(
-                                  BitmapDescriptor.hueBlue),
-                              infoWindow:
-                                  const InfoWindow(title: 'Selected Location'),
-                            ));
-                          });
-                        },
-                      ),
-                      if (_isLoadingMechanics)
-                        Positioned(
-                          top: 10,
-                          right: 10,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: Colors.black87,
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: const [
-                                SizedBox(
-                                  width: 12,
-                                  height: 12,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                                SizedBox(width: 8),
-                                Text(
-                                  'Finding mechanics...',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      // Refresh button
-                      Positioned(
-                        bottom: 10,
-                        right: 10,
-                        child: FloatingActionButton.small(
-                          onPressed: _loadNearbyMechanics,
-                          backgroundColor: AppColors.primary,
-                          child: const Icon(Icons.refresh, color: Colors.white),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 24),
-
-              // Service details form
-              Text('Service Details',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: isDarkMode ? Colors.white : Colors.black,
-                  )),
-              const SizedBox(height: 16),
-
-              CustomTextField(
-                controller: _titleController,
-                labelText: 'Title',
-                hintText: 'e.g., Car won\'t start',
-                prefixIcon: Icons.title,
-                validator: (value) => value == null || value.isEmpty
-                    ? 'Please enter a title'
-                    : null,
-              ),
-              const SizedBox(height: 16),
-
-              CustomTextField(
-                controller: _descriptionController,
-                labelText: 'Description',
-                hintText: 'Describe your issue in detail',
-                prefixIcon: Icons.description,
-                maxLines: 5,
-                validator: (value) => value == null || value.isEmpty
-                    ? 'Please enter a description'
-                    : null,
-              ),
-              const SizedBox(height: 16),
-
-              CustomTextField(
-                controller: _addressController,
-                labelText: 'Address',
-                hintText: 'Your current location',
-                prefixIcon: Icons.location_on,
-                validator: (value) => value == null || value.isEmpty
-                    ? 'Please enter an address'
-                    : null,
-              ),
-              const SizedBox(height: 24),
-
-              // Schedule option
-              Row(
-                children: [
-                  Checkbox(
-                    value: _isScheduled,
-                    onChanged: (value) {
-                      setState(() {
-                        _isScheduled = value ?? false;
-                        if (_isScheduled && _scheduledTime == null) {
-                          _selectDateTime();
-                        }
-                      });
-                    },
-                    activeColor: AppColors.primary,
-                  ),
-                  const SizedBox(width: 8),
-                  Text('Schedule for later',
-                      style: TextStyle(
-                        color: isDarkMode ? Colors.white : Colors.black,
-                      )),
-                  const Spacer(),
-                  if (_isScheduled && _scheduledTime != null)
-                    TextButton(
-                      onPressed: _selectDateTime,
-                      child: Text(
-                        '${_scheduledTime!.day}/${_scheduledTime!.month}/${_scheduledTime!.year} '
-                        'at ${_scheduledTime!.hour}:${_scheduledTime!.minute.toString().padLeft(2, '0')}',
-                        style: const TextStyle(color: AppColors.primary),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 24),
-
-              // Cargo Service Toggle
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: isDarkMode ? AppColors.darkCard : Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: _needsCargo
-                        ? AppColors.primary
-                        : (isDarkMode
-                            ? AppColors.darkBorder
-                            : AppColors.lightBorder),
-                    width: _needsCargo ? 2 : 1,
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.local_shipping,
-                          color: _needsCargo
-                              ? AppColors.primary
-                              : AppColors.secondary,
-                          size: 28,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Need Cargo Service?',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
-                                  color:
-                                      isDarkMode ? Colors.white : Colors.black,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Transport/towing service required',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: isDarkMode
-                                      ? Colors.white70
-                                      : Colors.black54,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Switch(
-                          value: _needsCargo,
-                          activeColor: AppColors.primary,
-                          onChanged: (value) {
-                            setState(() => _needsCargo = value);
-                          },
-                        ),
-                      ],
-                    ),
-                    if (_needsCargo && _currentLocation != null) ...[
-                      const SizedBox(height: 12),
-                      const Divider(),
-                      const SizedBox(height: 12),
                       Container(
-                        padding: const EdgeInsets.all(12),
+                        padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
-                          color: AppColors.lightBackground,
-                          borderRadius: BorderRadius.circular(8),
+                          color: const Color(0xFF1E1E1E),
+                          borderRadius: BorderRadius.circular(10),
                         ),
-                        child: Row(
+                        child: const Icon(Icons.store_rounded,
+                            color: Colors.white, size: 22),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Icon(Icons.info_outline,
-                                color: AppColors.primary, size: 20),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                'Only mechanics offering cargo service will see this request. '
-                                'Price calculated based on distance.',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: isDarkMode
-                                      ? Colors.white
-                                      : Colors.black87,
-                                ),
+                            Text(
+                              'Direct Request for ${widget.targetMechanic!.shopName?.isNotEmpty == true ? widget.targetMechanic!.shopName! : widget.targetMechanic!.name}',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 14,
+                                color: isDarkMode ? Colors.white : Colors.black87,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Only this workshop will receive and view your request',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: isDarkMode
+                                    ? Colors.white70
+                                    : Colors.black54,
                               ),
                             ),
                           ],
                         ),
                       ),
                     ],
-                  ],
+                  ),
+                ),
+
+              // Map Preview Card (Matching Mockup 1:1)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: SizedBox(
+                  height: 180,
+                  width: double.infinity,
+                  child: GoogleMap(
+                    initialCameraPosition: CameraPosition(
+                      target: _currentLocation ??
+                          LatLng(AppConstants.defaultLatitude, AppConstants.defaultLongitude),
+                      zoom: AppConstants.defaultMapZoom,
+                    ),
+                    myLocationEnabled: true,
+                    myLocationButtonEnabled: false,
+                    zoomControlsEnabled: false,
+                    markers: _markers,
+                    onMapCreated: (controller) {
+                      _mapController = controller;
+                      if (isDarkMode) {
+                        controller.setMapStyle(_darkMapStyle);
+                      }
+                    },
+                    onTap: (position) {
+                      setState(() {
+                        _currentLocation = position;
+                        _markers.removeWhere((m) => m.markerId.value == 'my_location');
+                        _markers.add(Marker(
+                          markerId: const MarkerId('my_location'),
+                          position: position,
+                          icon: _wrenchPinIcon ??
+                              BitmapDescriptor.defaultMarkerWithHue(
+                                  BitmapDescriptor.hueOrange),
+                          infoWindow: const InfoWindow(title: 'Selected Location'),
+                        ));
+                      });
+                    },
+                  ),
                 ),
               ),
               const SizedBox(height: 24),
 
-              // Images section
+              // Section Header: Service Information
               Text(
-                'Add Images (Optional)',
+                'Service Information',
                 style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.bold,
-                  color: isDarkMode ? Colors.white : Colors.black,
+                  color: isDarkMode ? Colors.white : Colors.black87,
                 ),
               ),
               const SizedBox(height: 16),
 
-              // Image picker
-              Row(
-                children: [
-                  Expanded(
-                    child: InkWell(
-                      onTap: () => _pickImage(ImageSource.camera),
-                      borderRadius: BorderRadius.circular(12),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        decoration: BoxDecoration(
-                          color: isDarkMode ? AppColors.darkCard : Colors.white,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: isDarkMode
-                                ? AppColors.darkBorder
-                                : AppColors.lightBorder,
-                          ),
-                        ),
-                        child: Column(
-                          children: [
-                            Icon(Icons.camera_alt,
-                                size: 32, color: AppColors.primary),
-                            const SizedBox(height: 8),
-                            Text(
-                              'Take Photo',
-                              style: TextStyle(
-                                color: isDarkMode
-                                    ? Colors.white70
-                                    : Colors.black54,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: InkWell(
-                      onTap: () => _pickImage(ImageSource.gallery),
-                      borderRadius: BorderRadius.circular(12),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        decoration: BoxDecoration(
-                          color: isDarkMode ? AppColors.darkCard : Colors.white,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: isDarkMode
-                                ? AppColors.darkBorder
-                                : AppColors.lightBorder,
-                          ),
-                        ),
-                        child: Column(
-                          children: [
-                            Icon(Icons.photo_library,
-                                size: 32, color: AppColors.secondary),
-                            const SizedBox(height: 8),
-                            Text(
-                              'Gallery',
-                              style: TextStyle(
-                                color: isDarkMode
-                                    ? Colors.white70
-                                    : Colors.black54,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+              // 1. Full Name Input Card
+              _buildLabeledInputField(
+                label: 'Full Name',
+                hintText: 'Enter Your Name',
+                controller: _nameController,
+                isDarkMode: isDarkMode,
+                validator: (val) =>
+                    val == null || val.isEmpty ? 'Please enter your name' : null,
               ),
               const SizedBox(height: 16),
 
-              // Selected images preview
-              if (_selectedImages.isNotEmpty) ...[
-                SizedBox(
-                  height: 100,
-                  child: ListView.builder(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: _selectedImages.length,
-                    itemBuilder: (context, index) {
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: Stack(
-                          children: [
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(8),
-                              child: Image.file(
-                                _selectedImages[index],
-                                width: 100,
-                                height: 100,
-                                fit: BoxFit.cover,
-                              ),
-                            ),
-                            Positioned(
-                              top: 4,
-                              right: 4,
-                              child: InkWell(
-                                onTap: () {
-                                  setState(() {
-                                    _selectedImages.removeAt(index);
-                                  });
-                                },
-                                child: Container(
-                                  padding: const EdgeInsets.all(4),
-                                  decoration: BoxDecoration(
-                                    color: Colors.black.withOpacity(0.5),
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: const Icon(Icons.close,
-                                      size: 16, color: Colors.white),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(height: 24),
-              ],
-
-              // Submit button
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: _submitRequest,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                  child: const Text(
-                    'Submit Request',
-                    style: TextStyle(fontSize: 18),
-                  ),
-                ),
+              // 2. Phone Number Input Card
+              _buildLabeledInputField(
+                label: 'Phone Number',
+                hintText: 'Phone Number',
+                controller: _phoneController,
+                isDarkMode: isDarkMode,
+                keyboardType: TextInputType.phone,
+                validator: (val) =>
+                    val == null || val.isEmpty ? 'Please enter phone number' : null,
               ),
+              const SizedBox(height: 16),
+
+              // 3. Location Input Card
+              _buildLabeledInputField(
+                label: 'Location',
+                hintText: 'Enter Location',
+                controller: _addressController,
+                isDarkMode: isDarkMode,
+                validator: (val) =>
+                    val == null || val.isEmpty ? 'Please enter location' : null,
+              ),
+              const SizedBox(height: 16),
+
+              // 4. Description Input Card (Multilined)
+              _buildLabeledInputField(
+                label: 'Description',
+                hintText: 'Describe Your Issue',
+                controller: _descriptionController,
+                isDarkMode: isDarkMode,
+                maxLines: 4,
+                validator: (val) =>
+                    val == null || val.isEmpty ? 'Please describe your issue' : null,
+              ),
+              const SizedBox(height: 16),
+
+              // 5. Add Images (optional) Upload Card
+              _buildImageUploadCard(isDarkMode),
+              const SizedBox(height: 16),
+
+              // 6. Need Cargo Service Card
+              _buildCargoServiceTile(isDarkMode),
+              const SizedBox(height: 28),
+
+              // 7. Submit Request Dark Black Pill Button
+              _buildSubmitButton(),
               const SizedBox(height: 24),
             ],
           ),
@@ -731,7 +507,277 @@ class _ClientRequestServiceScreenState
     );
   }
 
-  // Dark mode map style
+  Widget _buildLabeledInputField({
+    required String label,
+    required String hintText,
+    required TextEditingController controller,
+    required bool isDarkMode,
+    int maxLines = 1,
+    TextInputType keyboardType = TextInputType.text,
+    String? Function(String?)? validator,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: isDarkMode ? Colors.white70 : const Color(0xFF2C2C2E),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Container(
+          decoration: BoxDecoration(
+            color: isDarkMode ? const Color(0xFF2C2C2E) : Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDarkMode ? 0.2 : 0.03),
+                blurRadius: 10,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: TextFormField(
+            controller: controller,
+            maxLines: maxLines,
+            keyboardType: keyboardType,
+            validator: validator,
+            style: TextStyle(
+              fontSize: 14,
+              color: isDarkMode ? Colors.white : Colors.black87,
+            ),
+            decoration: InputDecoration(
+              hintText: hintText,
+              hintStyle: TextStyle(
+                fontSize: 14,
+                color: isDarkMode ? Colors.white38 : const Color(0xFFC4C4C4),
+              ),
+              contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 18, vertical: 14),
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              errorBorder: InputBorder.none,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildImageUploadCard(bool isDarkMode) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Add Images (optional)',
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: isDarkMode ? Colors.white70 : const Color(0xFF2C2C2E),
+          ),
+        ),
+        const SizedBox(height: 8),
+        InkWell(
+          onTap: _showImagePickerModal,
+          borderRadius: BorderRadius.circular(16),
+          child: Container(
+            width: double.infinity,
+            height: 120,
+            decoration: BoxDecoration(
+              color: isDarkMode ? const Color(0xFF2C2C2E) : Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDarkMode ? 0.2 : 0.03),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+            ),
+            child: Center(
+              child: Text(
+                'Upload Photo',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500,
+                  color: isDarkMode ? Colors.white38 : const Color(0xFFB0B0B0),
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (_selectedImages.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 90,
+            child: ListView.builder(
+              scrollDirection: Axis.horizontal,
+              itemCount: _selectedImages.length,
+              itemBuilder: (context, index) {
+                return Padding(
+                  padding: const EdgeInsets.only(right: 10),
+                  child: Stack(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: Image.file(
+                          _selectedImages[index],
+                          width: 90,
+                          height: 90,
+                          fit: BoxFit.cover,
+                        ),
+                      ),
+                      Positioned(
+                        top: 4,
+                        right: 4,
+                        child: InkWell(
+                          onTap: () {
+                            setState(() {
+                              _selectedImages.removeAt(index);
+                            });
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.7),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.close,
+                                size: 14, color: Colors.white),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildCargoServiceTile(bool isDarkMode) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: isDarkMode ? const Color(0xFF2C2C2E) : Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDarkMode ? 0.2 : 0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: isDarkMode ? Colors.white12 : const Color(0xFFF5F5F5),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(
+              Icons.local_shipping_outlined,
+              size: 26,
+              color: Colors.black87,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Need Cargo Service',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                    color: isDarkMode ? Colors.white : Colors.black87,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Transport/towing service required',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: isDarkMode ? Colors.white60 : const Color(0xFF999999),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          InkWell(
+            onTap: () {
+              setState(() {
+                _needsCargo = !_needsCargo;
+              });
+            },
+            borderRadius: BorderRadius.circular(6),
+            child: Container(
+              width: 24,
+              height: 24,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: _needsCargo ? const Color(0xFF1E1E1E) : Colors.grey[400]!,
+                  width: 2,
+                ),
+                color: _needsCargo ? const Color(0xFF1E1E1E) : Colors.transparent,
+              ),
+              child: _needsCargo
+                  ? const Icon(Icons.check, size: 16, color: Colors.white)
+                  : null,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSubmitButton() {
+    return Container(
+      width: double.infinity,
+      height: 56,
+      decoration: BoxDecoration(
+        color: const Color(0xFF1E1E1E),
+        borderRadius: BorderRadius.circular(28),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.25),
+            blurRadius: 14,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: _submitRequest,
+          borderRadius: BorderRadius.circular(28),
+          child: const Center(
+            child: Text(
+              'Submit Request',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: Colors.white,
+                letterSpacing: 0.3,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   static const String _darkMapStyle = '''
 [
   {
@@ -756,38 +802,9 @@ class _ClientRequestServiceScreenState
     "stylers": [{"color": "#757575"}]
   },
   {
-    "featureType": "administrative.country",
-    "elementType": "labels.text.fill",
-    "stylers": [{"color": "#9e9e9e"}]
-  },
-  {
-    "featureType": "administrative.land_parcel",
-    "stylers": [{"visibility": "off"}]
-  },
-  {
-    "featureType": "administrative.locality",
-    "elementType": "labels.text.fill",
-    "stylers": [{"color": "#bdbdbd"}]
-  },
-  {
     "featureType": "poi",
     "elementType": "labels.text.fill",
     "stylers": [{"color": "#757575"}]
-  },
-  {
-    "featureType": "poi.park",
-    "elementType": "geometry",
-    "stylers": [{"color": "#181818"}]
-  },
-  {
-    "featureType": "poi.park",
-    "elementType": "labels.text.fill",
-    "stylers": [{"color": "#616161"}]
-  },
-  {
-    "featureType": "poi.park",
-    "elementType": "labels.text.stroke",
-    "stylers": [{"color": "#1b1b1b"}]
   },
   {
     "featureType": "road",
@@ -796,43 +813,13 @@ class _ClientRequestServiceScreenState
   },
   {
     "featureType": "road",
-    "elementType": "labels.text.fill",
-    "stylers": [{"color": "#8a8a8a"}]
-  },
-  {
-    "featureType": "road.arterial",
-    "elementType": "geometry",
-    "stylers": [{"color": "#373737"}]
-  },
-  {
-    "featureType": "road.highway",
-    "elementType": "geometry",
-    "stylers": [{"color": "#3c3c3c"}]
-  },
-  {
-    "featureType": "road.highway.controlled_access",
-    "elementType": "geometry",
-    "stylers": [{"color": "#4e4e4e"}]
-  },
-  {
-    "featureType": "road.local",
-    "elementType": "labels.text.fill",
-    "stylers": [{"color": "#616161"}]
-  },
-  {
-    "featureType": "transit",
-    "elementType": "labels.text.fill",
-    "stylers": [{"color": "#757575"}]
+    "elementType": "geometry.stroke",
+    "stylers": [{"color": "#1b1b1b"}]
   },
   {
     "featureType": "water",
     "elementType": "geometry",
     "stylers": [{"color": "#000000"}]
-  },
-  {
-    "featureType": "water",
-    "elementType": "labels.text.fill",
-    "stylers": [{"color": "#3d3d3d"}]
   }
 ]
 ''';

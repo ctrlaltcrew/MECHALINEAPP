@@ -42,84 +42,84 @@ class CustomTextField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    
-    return TextFormField(
-      controller: controller,
-      obscureText: obscureText,
-      keyboardType: keyboardType,
-      validator: validator,
-      onChanged: onChanged,
-      maxLines: maxLines,
-      maxLength: maxLength,
-      enabled: enabled,
-      focusNode: focusNode,
-      textInputAction: textInputAction,
-      onTap: onTap,
-      readOnly: readOnly,
-      style: TextStyle(
-        color: isDarkMode ? Colors.white : Colors.black,
-      ),
-      decoration: InputDecoration(
-        labelText: labelText,
-        hintText: hintText,
-        prefixIcon: prefixIcon != null
-            ? Icon(
-                prefixIcon,
-                color: isDarkMode ? Colors.white70 : Colors.black54,
-              )
-            : null,
-        suffixIcon: suffixIcon,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(
-            color: isDarkMode ? AppColors.darkBorder : AppColors.lightBorder,
+    final labelColor =
+        isDarkMode ? AppColors.darkText : AppColors.textPrimary;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          labelText,
+          style: AppTextStyles.fieldLabel.copyWith(color: labelColor),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        TextFormField(
+          controller: controller,
+          obscureText: obscureText,
+          keyboardType: keyboardType,
+          validator: validator,
+          onChanged: onChanged,
+          maxLines: maxLines,
+          maxLength: maxLength,
+          enabled: enabled,
+          focusNode: focusNode,
+          textInputAction: textInputAction,
+          onTap: onTap,
+          readOnly: readOnly,
+          style: AppTextStyles.body.copyWith(
+            color: isDarkMode ? AppColors.darkText : AppColors.textPrimary,
+          ),
+          decoration: InputDecoration(
+            hintText: hintText,
+            prefixIcon: prefixIcon != null
+                ? Icon(
+                    prefixIcon,
+                    color: AppColors.lightTextSecondary,
+                    size: 20,
+                  )
+                : null,
+            suffixIcon: suffixIcon,
+            filled: true,
+            fillColor:
+                isDarkMode ? AppColors.darkCard : AppColors.lightSurface,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.lg,
+              vertical: AppSpacing.lg,
+            ),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              borderSide: BorderSide(
+                color: isDarkMode ? AppColors.darkBorder : AppColors.lightBorder,
+              ),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              borderSide: BorderSide(
+                color: isDarkMode ? AppColors.darkBorder : AppColors.lightBorder,
+              ),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              borderSide: const BorderSide(
+                color: AppColors.primaryButton,
+                width: 1.5,
+              ),
+            ),
+            errorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              borderSide: const BorderSide(color: AppColors.error),
+            ),
+            focusedErrorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              borderSide: const BorderSide(color: AppColors.error, width: 1.5),
+            ),
+            hintStyle: AppTextStyles.body.copyWith(
+              color: AppColors.lightTextSecondary,
+            ),
+            errorStyle: AppTextStyles.caption.copyWith(color: AppColors.error),
           ),
         ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(
-            color: isDarkMode ? AppColors.darkBorder : AppColors.lightBorder,
-          ),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(
-            color: AppColors.primary,
-            width: 2,
-          ),
-        ),
-        errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(
-            color: AppColors.error,
-          ),
-        ),
-        focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(
-            color: AppColors.error,
-            width: 2,
-          ),
-        ),
-        filled: true,
-        fillColor: isDarkMode
-            ? AppColors.darkCard.withOpacity(0.5)
-            : AppColors.lightCard,
-        labelStyle: TextStyle(
-          color: isDarkMode ? Colors.white70 : Colors.black54,
-        ),
-        hintStyle: TextStyle(
-          color: isDarkMode ? Colors.white30 : Colors.black38,
-        ),
-        errorStyle: TextStyle(
-          color: AppColors.error,
-        ),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 16,
-        ),
-      ),
+      ],
     );
   }
 }
-

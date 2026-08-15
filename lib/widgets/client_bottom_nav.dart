@@ -20,45 +20,49 @@ class ClientBottomNav extends StatelessWidget {
         color: isDarkMode ? AppColors.darkCard : Colors.white,
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.05),
-            blurRadius: 10,
-            offset: const Offset(0, -5),
+            color: Colors.black.withValues(alpha: isDarkMode ? 0.2 : 0.06),
+            blurRadius: 16,
+            offset: const Offset(0, -4),
           ),
         ],
       ),
       child: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 8.0),
+          padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 6.0),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
               _buildNavItem(
                 context: context,
-                icon: Icons.dashboard_outlined,
-                activeIcon: Icons.dashboard,
-                label: 'Dashboard',
+                icon: Icons.home_outlined,
+                activeIcon: Icons.home,
+                label: 'Home',
                 index: 0,
+              ),
+              _buildNavItem(
+                context: context,
+                icon: Icons.explore_outlined,
+                activeIcon: Icons.explore,
+                label: 'Explore',
+                index: 1,
+              ),
+              _buildCentralNavItem(
+                context: context,
+                index: 2,
               ),
               _buildNavItem(
                 context: context,
                 icon: Icons.chat_bubble_outline,
                 activeIcon: Icons.chat_bubble,
                 label: 'Chats',
-                index: 1,
-              ),
-              _buildNavItem(
-                context: context,
-                icon: Icons.history_outlined,
-                activeIcon: Icons.history,
-                label: 'History',
-                index: 2,
+                index: 3,
               ),
               _buildNavItem(
                 context: context,
                 icon: Icons.person_outline,
                 activeIcon: Icons.person,
                 label: 'Profile',
-                index: 3,
+                index: 4,
               ),
             ],
           ),
@@ -79,36 +83,93 @@ class ClientBottomNav extends StatelessWidget {
 
     return InkWell(
       onTap: () => onTap(index),
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        decoration: BoxDecoration(
-          color: isActive ? AppColors.lightBackground : Colors.transparent,
-          borderRadius: BorderRadius.circular(16),
-        ),
+      borderRadius: BorderRadius.circular(20),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
               isActive ? activeIcon : icon,
               color: isActive
-                  ? AppColors.primary
-                  : (isDarkMode ? Colors.white70 : Colors.black54),
+                  ? (isDarkMode ? Colors.white : AppColors.primaryButton)
+                  : (isDarkMode ? Colors.white60 : AppColors.lightTextSecondary),
               size: 24,
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 2),
             Text(
               label,
               style: TextStyle(
-                fontSize: 12,
-                fontWeight: isActive ? FontWeight.w600 : FontWeight.normal,
+                fontSize: 11,
+                fontWeight: isActive ? FontWeight.bold : FontWeight.w500,
                 color: isActive
-                    ? AppColors.primary
-                    : (isDarkMode ? Colors.white70 : Colors.black54),
+                    ? (isDarkMode ? Colors.white : AppColors.primaryButton)
+                    : (isDarkMode ? Colors.white60 : AppColors.lightTextSecondary),
               ),
             ),
+            if (isActive)
+              Container(
+                margin: const EdgeInsets.only(top: 2),
+                width: 4,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: isDarkMode ? Colors.white : AppColors.primaryButton,
+                  shape: BoxShape.circle,
+                ),
+              )
+            else
+              const SizedBox(height: 6),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildCentralNavItem({
+    required BuildContext context,
+    required int index,
+  }) {
+    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
+    final isActive = currentIndex == index;
+
+    return InkWell(
+      onTap: () => onTap(index),
+      borderRadius: BorderRadius.circular(30),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: isDarkMode ? AppColors.primary : const Color(0xFF1E1E1E),
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.15),
+                  blurRadius: 8,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+            ),
+            child: const Icon(
+              Icons.menu_book_rounded,
+              color: Colors.white,
+              size: 22,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'Booking',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: isActive ? FontWeight.bold : FontWeight.w500,
+              color: isActive
+                  ? (isDarkMode ? Colors.white : AppColors.primaryButton)
+                  : (isDarkMode ? Colors.white60 : AppColors.lightTextSecondary),
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -17,6 +17,8 @@ class ServiceRequest {
   final String? clientPhone;
   final bool needsCargo; // Whether client needs cargo/transport service
   final double? cargoDistance; // Distance for cargo pricing
+  final String? targetMechanicId; // Direct request to specific mechanic shop
+  final String? targetMechanicName;
 
   final double latitude;
   final double longitude;
@@ -47,6 +49,8 @@ class ServiceRequest {
     this.clientPhone,
     this.needsCargo = false,
     this.cargoDistance,
+    this.targetMechanicId,
+    this.targetMechanicName,
     required this.latitude,
     required this.longitude,
     required this.address,
@@ -94,6 +98,8 @@ class ServiceRequest {
       cargoDistance: data['cargo_distance'] != null
           ? tryDouble(data['cargo_distance'])
           : null,
+      targetMechanicId: data['target_mechanic_id']?.toString(),
+      targetMechanicName: data['target_mechanic_name']?.toString(),
 
       latitude: tryDouble(data['latitude']),
       longitude: tryDouble(data['longitude']),

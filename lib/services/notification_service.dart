@@ -132,18 +132,23 @@ class NotificationService {
               : null;
           if (jobLat == null || jobLon == null) continue;
 
+          final targetMechanicId = data['target_mechanic_id']?.toString();
+          if (targetMechanicId != null && targetMechanicId.isNotEmpty) {
+            if (targetMechanicId != uid) continue; // Only notify the target mechanic shop!
+          }
+
           // Calculate distance
           final distance =
               _calculateDistance(mechanicLat, mechanicLon, jobLat, jobLon);
 
-          // Notify if within 30 km
-          if (distance <= 30) {
+          // Notify if targeted or within 50 km broadcast radius
+          if (targetMechanicId == uid || distance <= 50) {
             final title = data['title'] ?? 'New Service Request';
             final address = data['address'] ?? 'Near your location';
 
             await showNotification(
               id: change.doc.id.hashCode,
-              title: '🔧 New Job Nearby!',
+              title: targetMechanicId == uid ? '📌 Direct Job Booking!' : '🔧 New Job Nearby!',
               body: '$title - ${distance.toStringAsFixed(1)} km away\n$address',
               payload: change.doc.id,
             );
@@ -159,8 +164,18 @@ class NotificationService {
     required double latitude,
     required double longitude,
     required String address,
+    String? targetMechanicId,
   }) async {
-    // Get all mechanics
+    // If targeted to a specific mechanic shop, notify ONLY that mechanic
+    if (targetMechanicId != null && targetMechanicId.isNotEmpty) {
+      final mechanicDoc = await _db.collection('users').doc(targetMechanicId).get();
+      if (mechanicDoc.exists) {
+        debugPrint('Direct notification sent to target mechanic: $targetMechanicId for job: $title');
+      }
+      return;
+    }
+
+    // Otherwise broadcast to all mechanics within 50 km
     final mechanicsSnap = await _db
         .collection('users')
         .where('user_type', isEqualTo: 'mechanic')
@@ -186,10 +201,9 @@ class NotificationService {
       final distance =
           _calculateDistance(mechanicLat, mechanicLon, latitude, longitude);
 
-      // Send notification if within 30 km and notifications enabled
-      if (distance <= 30 && (mechanicData['notifications_enabled'] ?? true)) {
-        // Here you would typically send a push notification via FCM
-        print(
+      // Send notification if within 50 km broadcast radius and notifications enabled
+      if (distance <= 50 && (mechanicData['notifications_enabled'] ?? true)) {
+        debugPrint(
             'Would notify ${mechanicDoc.id}: $title is ${distance.toStringAsFixed(1)} km away');
       }
     }

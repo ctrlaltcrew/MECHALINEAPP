@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:firebase_auth/firebase_auth.dart' hide AuthProvider;
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/providers/theme_provider.dart';
 import 'package:mechaline/utils/constants.dart';
@@ -118,8 +119,6 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
   }
 
   Future<void> _saveProfile() async {
-    if (!_formKey.currentState!.validate()) return;
-
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
     try {
       final updates = <String, dynamic>{
@@ -140,6 +139,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
             'lat': _pickedLocation!.latitude,
             'lng': _pickedLocation!.longitude
           },
+        'notifications_enabled': _notificationsEnabled,
         'user_type': 'client',
         'updatedAt': FieldValue.serverTimestamp(),
       };
@@ -177,359 +177,479 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
     final profile = authProvider.userProfile;
     final displayName = profile?['name']?.toString() ??
         authProvider.firebaseUser?.displayName ??
-        'Client';
-    final displayEmail = authProvider.firebaseUser?.email ?? '';
+        'Ali Hamza';
+    final displayEmail = authProvider.firebaseUser?.email ?? 'alihamza@gmail.com';
     final uid = authProvider.firebaseUser?.uid;
+    final profileImgUrl = profile?['profileImage'] ?? profile?['avatar'] as String?;
 
     return Scaffold(
-      backgroundColor: isDarkMode ? const Color(0xFF1A1A1A) : Colors.grey[50],
-      body: SingleChildScrollView(
-        child: Column(
-          children: [
-            // 1. MODERN HEADER WITH GRADIENT
-            Stack(
-              children: [
-                Container(
-                  height: 250,
-                  decoration: const BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [AppColors.primary, Color(0xFF8B0000)],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
-                  ),
-                ),
-                SafeArea(
-                  child: Center(
-                    child: Column(
-                      children: [
-                        const SizedBox(height: 10),
-                        GestureDetector(
-                          onTap: () {
-                            HapticFeedback.lightImpact();
-                            _pickImage();
-                          },
-                          child: Stack(
-                            children: [
-                              CircleAvatar(
-                                radius: 50,
-                                backgroundColor: Colors.white24,
-                                child: CircleAvatar(
-                                  radius: 46,
-                                  backgroundColor: Colors.white,
-                                  backgroundImage: _profileImage != null
-                                      ? FileImage(_profileImage!)
-                                      : null,
-                                  child: _profileImage == null
-                                      ? Text(
-                                          displayName.isNotEmpty
-                                              ? displayName[0].toUpperCase()
-                                              : 'C',
-                                          style: TextStyle(
-                                            fontSize: 40,
-                                            color: AppColors.primary,
-                                            fontWeight: FontWeight.bold,
-                                          ),
-                                        )
-                                      : null,
-                                ),
-                              ),
-                              Positioned(
-                                bottom: 0,
-                                right: 0,
-                                child: Container(
-                                  padding: const EdgeInsets.all(6),
-                                  decoration: const BoxDecoration(
-                                    color: AppColors.primary,
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: const Icon(
-                                    Icons.camera_alt,
-                                    size: 18,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Text(
-                          displayName,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 22,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        Text(
-                          displayEmail,
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 14,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
+      backgroundColor: isDarkMode ? AppColors.darkBackground : const Color(0xFFF7F7F7),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          physics: const BouncingScrollPhysics(),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // 1. Top Header Bar (< My Profile ...)
+              _buildTopProfileHeader(context, isDarkMode),
 
-            // 2. QUICK STATS CARD
-            Transform.translate(
-              offset: const Offset(0, -30),
-              child: Container(
-                margin: const EdgeInsets.symmetric(horizontal: 20),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 20, vertical: 25),
-                decoration: BoxDecoration(
-                  color: isDarkMode ? const Color(0xFF2A2A2A) : Colors.white,
-                  borderRadius: BorderRadius.circular(25),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.1),
-                      blurRadius: 20,
-                      offset: const Offset(0, 10),
+              const SizedBox(height: 20),
+
+              // 2. Center Profile Avatar & User Info
+              Center(
+                child: Column(
+                  children: [
+                    GestureDetector(
+                      onTap: () {
+                        HapticFeedback.lightImpact();
+                        _pickImage();
+                      },
+                      child: Stack(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(3),
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: isDarkMode ? Colors.white24 : Colors.grey.shade300,
+                                width: 2,
+                              ),
+                            ),
+                            child: CircleAvatar(
+                              radius: 52,
+                              backgroundColor: const Color(0xFF2C3E50),
+                              backgroundImage: _profileImage != null
+                                  ? FileImage(_profileImage!)
+                                  : (profileImgUrl != null && profileImgUrl.isNotEmpty
+                                      ? NetworkImage(profileImgUrl) as ImageProvider
+                                      : null),
+                              child: (_profileImage == null &&
+                                      (profileImgUrl == null || profileImgUrl.isEmpty))
+                                  ? Text(
+                                      displayName.isNotEmpty
+                                          ? displayName[0].toUpperCase()
+                                          : 'A',
+                                      style: const TextStyle(
+                                        fontSize: 40,
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    )
+                                  : null,
+                            ),
+                          ),
+                          Positioned(
+                            bottom: 2,
+                            right: 2,
+                            child: Container(
+                              padding: const EdgeInsets.all(6),
+                              decoration: const BoxDecoration(
+                                color: AppColors.primary,
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.camera_alt,
+                                size: 14,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      displayName,
+                      style: TextStyle(
+                        fontSize: 23,
+                        fontWeight: FontWeight.w800,
+                        color: isDarkMode ? Colors.white : const Color(0xFF181818),
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      displayEmail,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: isDarkMode ? Colors.white60 : const Color(0xFF777777),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    Divider(
+                      height: 1,
+                      thickness: 0.8,
+                      color: isDarkMode ? Colors.white12 : const Color(0xFFE5E5E5),
                     ),
                   ],
                 ),
-                child: uid == null
-                    ? const Center(child: Text('Not logged in'))
-                    : StreamBuilder<Map<String, dynamic>>(
-                        stream: _getClientStats(uid),
-                        builder: (context, snapshot) {
-                          final stats = snapshot.data ??
-                              {
-                                'completed': 0,
-                                'active': 0,
-                                'totalSpent': 0.0,
-                              };
-
-                          return Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                            children: [
-                              Expanded(
-                                child: GestureDetector(
-                                  onTap: () {
-                                    HapticFeedback.lightImpact();
-                                    _showActiveRequestsDialog(
-                                        context, isDarkMode);
-                                  },
-                                  child: _buildStatItem(
-                                    Icons.pending_actions,
-                                    stats['active'].toString(),
-                                    'Active',
-                                    isDarkMode,
-                                  ),
-                                ),
-                              ),
-                              _buildDivider(isDarkMode),
-                              Expanded(
-                                child: GestureDetector(
-                                  onTap: () {
-                                    HapticFeedback.lightImpact();
-                                    _showSpendingBreakdownDialog(
-                                        context, isDarkMode);
-                                  },
-                                  child: _buildStatItem(
-                                    Icons.account_balance_wallet_outlined,
-                                    'Rs ${stats['totalSpent'].toStringAsFixed(0)}',
-                                    'Total Spent',
-                                    isDarkMode,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          );
-                        },
-                      ),
               ),
-            ),
 
-            const SizedBox(height: 20),
+              const SizedBox(height: 20),
 
-            // 3. ACCOUNT SETTINGS SECTION
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 25, vertical: 10),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  'Account Settings',
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 18,
-                    color: isDarkMode ? Colors.white : Colors.black87,
-                  ),
-                ),
-              ),
-            ),
-            _buildActionCard(
-              [
-                _buildModernTile(
-                  Icons.person_outline,
-                  'Edit Profile',
-                  'Name, Phone, Email',
-                  isDarkMode,
-                  onTap: () {
-                    HapticFeedback.lightImpact();
-                    _showEditDialog(context, isDarkMode);
-                  },
-                ),
-                _buildModernTile(
-                  Icons.location_on_outlined,
-                  'My Addresses',
-                  'Update your location',
-                  isDarkMode,
-                  onTap: () {
-                    HapticFeedback.lightImpact();
-                    _showLocationDialog(context, isDarkMode);
-                  },
-                ),
-                _buildModernTile(
-                  Icons.payment,
-                  'Payment History',
-                  'View your payments',
-                  isDarkMode,
-                  onTap: () {
-                    HapticFeedback.lightImpact();
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) =>
-                            const ClientPaymentHistoryScreen(),
-                      ),
-                    );
-                  },
-                ),
-              ],
-              isDarkMode,
-            ),
+              // 3. Quick Stats Bar
+              if (uid != null)
+                StreamBuilder<Map<String, dynamic>>(
+                  stream: _getClientStats(uid),
+                  builder: (context, snapshot) {
+                    final stats = snapshot.data ??
+                        {
+                          'completed': 0,
+                          'active': 0,
+                          'totalSpent': 0.0,
+                        };
 
-            // 4. PREFERENCES SECTION
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 25, vertical: 10),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  'Preferences',
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 18,
-                    color: isDarkMode ? Colors.white : Colors.black87,
-                  ),
-                ),
-              ),
-            ),
-            _buildActionCard(
-              [
-                _buildModernTile(
-                  Icons.notifications_none,
-                  'Notifications',
-                  _notificationsEnabled ? 'Enabled' : 'Disabled',
-                  isDarkMode,
-                  trailing: Switch(
-                    value: _notificationsEnabled,
-                    activeColor: AppColors.success,
-                    onChanged: (value) {
-                      setState(() => _notificationsEnabled = value);
-                      _saveProfile();
-                    },
-                  ),
-                ),
-                _buildModernTile(
-                  Icons.dark_mode,
-                  'Theme',
-                  isDarkMode ? 'Dark mode' : 'Light mode',
-                  isDarkMode,
-                  trailing: Switch(
-                    value: isDarkMode,
-                    activeColor: AppColors.success,
-                    onChanged: (value) => themeProvider.toggleTheme(),
-                  ),
-                ),
-                _buildModernTile(
-                  Icons.help_outline,
-                  'Help & Support',
-                  'FAQs, Contact us',
-                  isDarkMode,
-                  onTap: () {
-                    HapticFeedback.lightImpact();
-                    _showHelpSupport();
-                  },
-                ),
-              ],
-              isDarkMode,
-            ),
-
-            const SizedBox(height: 20),
-
-            // 5. LOGOUT BUTTON
-            Padding(
-              padding: const EdgeInsets.all(20),
-              child: SizedBox(
-                width: double.infinity,
-                height: 55,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(15),
-                    ),
-                  ),
-                  onPressed: () async {
-                    HapticFeedback.lightImpact();
-                    final confirm = await showDialog<bool>(
-                      context: context,
-                      builder: (ctx) => AlertDialog(
-                        backgroundColor: Colors.white,
-                        title: const Text('Logout'),
-                        content: const Text('Are you sure you want to logout?'),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(ctx, false),
-                            child: const Text('Cancel'),
+                    return Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                      decoration: BoxDecoration(
+                        color: isDarkMode ? const Color(0xFF2C2C2E) : Colors.white,
+                        borderRadius: BorderRadius.circular(18),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: isDarkMode ? 0.2 : 0.04),
+                            blurRadius: 10,
+                            offset: const Offset(0, 3),
                           ),
-                          ElevatedButton(
-                            onPressed: () => Navigator.pop(ctx, true),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppColors.error,
+                        ],
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: InkWell(
+                              onTap: () {
+                                HapticFeedback.lightImpact();
+                                _showActiveRequestsDialog(context, isDarkMode);
+                              },
+                              child: _buildStatItem(
+                                Icons.pending_actions,
+                                stats['active'].toString(),
+                                'Active Requests',
+                                isDarkMode,
+                              ),
                             ),
-                            child: const Text('Logout'),
+                          ),
+                          _buildDivider(isDarkMode),
+                          Expanded(
+                            child: InkWell(
+                              onTap: () {
+                                HapticFeedback.lightImpact();
+                                _showSpendingBreakdownDialog(context, isDarkMode);
+                              },
+                              child: _buildStatItem(
+                                Icons.account_balance_wallet_outlined,
+                                'Rs ${stats['totalSpent'].toStringAsFixed(0)}',
+                                'Total Spent',
+                                isDarkMode,
+                              ),
+                            ),
                           ),
                         ],
                       ),
                     );
-                    if (confirm == true && mounted) {
-                      await authProvider.logout();
-                      if (mounted) {
-                        Navigator.of(context).pushNamedAndRemoveUntil(
-                          AppRoutes.login,
-                          (route) => false,
-                        );
-                      }
-                    }
                   },
+                ),
+
+              const SizedBox(height: 22),
+
+              // 4. Section 1: "Account"
+              Text(
+                'Account',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: isDarkMode ? Colors.white : const Color(0xFF1E1E1E),
+                ),
+              ),
+              _buildGroupedSectionCard(
+                isDarkMode: isDarkMode,
+                children: [
+                  _buildGroupedListTile(
+                    icon: Icons.person_outline_rounded,
+                    title: 'Manage Profile',
+                    isDarkMode: isDarkMode,
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      _showEditDialog(context, isDarkMode);
+                    },
+                  ),
+                  _buildGroupedListTile(
+                    icon: Icons.lock_outline_rounded,
+                    title: 'Passwords & Security',
+                    isDarkMode: isDarkMode,
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      _showSecurityDialog(context, isDarkMode);
+                    },
+                  ),
+                  _buildGroupedListTile(
+                    icon: Icons.notifications_none_rounded,
+                    title: 'Notifications',
+                    isDarkMode: isDarkMode,
+                    trailing: Switch(
+                      value: _notificationsEnabled,
+                      activeColor: AppColors.primary,
+                      onChanged: (val) {
+                        setState(() => _notificationsEnabled = val);
+                        _saveProfile();
+                      },
+                    ),
+                  ),
+                  _buildGroupedListTile(
+                    icon: Icons.g_translate_rounded,
+                    title: 'Languages',
+                    isDarkMode: isDarkMode,
+                    showDivider: false,
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      _showLocationDialog(context, isDarkMode);
+                    },
+                  ),
+                ],
+              ),
+
+              // 5. Section 2: "Preferences"
+              Text(
+                'Preferences',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: isDarkMode ? Colors.white : const Color(0xFF1E1E1E),
+                ),
+              ),
+              _buildGroupedSectionCard(
+                isDarkMode: isDarkMode,
+                children: [
+                  _buildGroupedListTile(
+                    icon: Icons.assignment_outlined,
+                    title: 'About Us',
+                    isDarkMode: isDarkMode,
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      _showHelpSupport();
+                    },
+                  ),
+                  _buildGroupedListTile(
+                    icon: Icons.calendar_today_outlined,
+                    title: 'My Bookings',
+                    isDarkMode: isDarkMode,
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) =>
+                              const ClientPaymentHistoryScreen(),
+                        ),
+                      );
+                    },
+                  ),
+                  _buildGroupedListTile(
+                    icon: Icons.settings_outlined,
+                    title: 'Settings',
+                    isDarkMode: isDarkMode,
+                    showDivider: false,
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      themeProvider.toggleTheme();
+                    },
+                  ),
+                ],
+              ),
+
+              const SizedBox(height: 10),
+
+              // 6. Logout Button
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  onPressed: () => _handleLogout(context, authProvider),
                   child: const Text(
                     'Logout',
                     style: TextStyle(
                       fontWeight: FontWeight.bold,
                       fontSize: 16,
+                      color: Colors.white,
                     ),
                   ),
                 ),
               ),
-            ),
 
-            const SizedBox(height: 20),
-          ],
+              const SizedBox(height: 24),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  // MODERN UI HELPER WIDGETS
+  // --- UI HELPER WIDGETS ---
+
+  Widget _buildTopProfileHeader(BuildContext context, bool isDarkMode) {
+    final authProvider = Provider.of<AuthProvider>(context, listen: false);
+
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        InkWell(
+          onTap: () {
+            if (Navigator.of(context).canPop()) {
+              Navigator.of(context).pop();
+            }
+          },
+          borderRadius: BorderRadius.circular(20),
+          child: Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: isDarkMode ? const Color(0xFF2C2C2E) : const Color(0xFFEFEFEF),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              Icons.chevron_left,
+              size: 24,
+              color: isDarkMode ? Colors.white : const Color(0xFF1E1E1E),
+            ),
+          ),
+        ),
+        Text(
+          'My Profile',
+          style: TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.bold,
+            color: isDarkMode ? Colors.white : const Color(0xFF1E1E1E),
+          ),
+        ),
+        PopupMenuButton<String>(
+          icon: Icon(
+            Icons.more_vert,
+            color: isDarkMode ? Colors.white70 : const Color(0xFF1E1E1E),
+          ),
+          color: isDarkMode ? const Color(0xFF2C2C2E) : Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          onSelected: (value) {
+            if (value == 'edit') {
+              _showEditDialog(context, isDarkMode);
+            } else if (value == 'theme') {
+              Provider.of<ThemeProvider>(context, listen: false).toggleTheme();
+            } else if (value == 'logout') {
+              _handleLogout(context, authProvider);
+            }
+          },
+          itemBuilder: (context) => [
+            PopupMenuItem(
+              value: 'edit',
+              child: Row(
+                children: [
+                  Icon(Icons.edit_outlined, size: 18, color: isDarkMode ? Colors.white : Colors.black87),
+                  const SizedBox(width: 10),
+                  const Text('Edit Profile'),
+                ],
+              ),
+            ),
+            PopupMenuItem(
+              value: 'theme',
+              child: Row(
+                children: [
+                  Icon(Icons.brightness_6_outlined, size: 18, color: isDarkMode ? Colors.white : Colors.black87),
+                  const SizedBox(width: 10),
+                  const Text('Toggle Theme'),
+                ],
+              ),
+            ),
+            const PopupMenuDivider(),
+            const PopupMenuItem(
+              value: 'logout',
+              child: Row(
+                children: [
+                  Icon(Icons.logout, size: 18, color: Colors.red),
+                  SizedBox(width: 10),
+                  Text('Logout', style: TextStyle(color: Colors.red)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildGroupedSectionCard({
+    required List<Widget> children,
+    required bool isDarkMode,
+  }) {
+    return Container(
+      margin: const EdgeInsets.only(top: 8, bottom: 20),
+      decoration: BoxDecoration(
+        color: isDarkMode ? const Color(0xFF2C2C2E) : Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDarkMode ? 0.2 : 0.04),
+            blurRadius: 12,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        children: children,
+      ),
+    );
+  }
+
+  Widget _buildGroupedListTile({
+    required IconData icon,
+    required String title,
+    required bool isDarkMode,
+    VoidCallback? onTap,
+    Widget? trailing,
+    bool showDivider = true,
+  }) {
+    return Column(
+      children: [
+        ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+          leading: Icon(
+            icon,
+            color: isDarkMode ? Colors.white70 : const Color(0xFF1E1E1E),
+            size: 22,
+          ),
+          title: Text(
+            title,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: isDarkMode ? Colors.white : const Color(0xFF1E1E1E),
+            ),
+          ),
+          trailing: trailing ??
+              Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: isDarkMode ? Colors.white38 : const Color(0xFFCCCCCC),
+              ),
+          onTap: onTap,
+        ),
+        if (showDivider)
+          Divider(
+            height: 1,
+            thickness: 0.8,
+            indent: 52,
+            endIndent: 16,
+            color: isDarkMode ? Colors.white12 : const Color(0xFFEEEEEE),
+          ),
+      ],
+    );
+  }
+
   Widget _buildStatItem(
     IconData icon,
     String value,
@@ -538,21 +658,21 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
   ) {
     return Column(
       children: [
-        Icon(icon, color: AppColors.primary, size: 28),
-        const SizedBox(height: 8),
+        Icon(icon, color: AppColors.primary, size: 24),
+        const SizedBox(height: 6),
         Text(
           value,
           style: TextStyle(
             fontWeight: FontWeight.bold,
-            fontSize: 16,
+            fontSize: 15,
             color: isDarkMode ? Colors.white : Colors.black,
           ),
         ),
         Text(
           label,
           style: TextStyle(
-            color: isDarkMode ? Colors.grey[400] : Colors.grey,
-            fontSize: 12,
+            color: isDarkMode ? Colors.grey[400] : Colors.grey[600],
+            fontSize: 11,
           ),
         ),
       ],
@@ -560,94 +680,46 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
   }
 
   Widget _buildDivider(bool isDarkMode) =>
-      Container(height: 30, width: 1, color: Colors.grey[300]);
+      Container(height: 30, width: 1, color: isDarkMode ? Colors.white12 : Colors.grey[300]);
 
-  Widget _buildActionCard(List<Widget> children, bool isDarkMode) {
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 5),
-      decoration: BoxDecoration(
-        color: isDarkMode ? const Color(0xFF2A2A2A) : Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: isDarkMode ? Colors.grey[700]! : Colors.grey.shade200,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.05),
-            blurRadius: 10,
-          ),
-        ],
-      ),
-      child: Column(children: children),
-    );
-  }
-
-  Widget _buildModernTile(
-    IconData icon,
-    String title,
-    String sub,
-    bool isDarkMode, {
-    VoidCallback? onTap,
-    Widget? trailing,
-  }) {
-    return ListTile(
-      leading: Container(
-        padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-          color: AppColors.primary.withOpacity(0.1),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Icon(icon, color: AppColors.primary, size: 22),
-      ),
-      title: Text(
-        title,
-        style: TextStyle(
-          fontWeight: FontWeight.w600,
-          color: isDarkMode ? Colors.white : Colors.black,
-        ),
-      ),
-      subtitle: Text(
-        sub,
-        style: TextStyle(
-          fontSize: 12,
-          color: isDarkMode ? Colors.grey[400] : Colors.grey[600],
-        ),
-      ),
-      trailing: trailing ?? Icon(Icons.chevron_right, color: Colors.grey[400]),
-      onTap: onTap,
-    );
-  }
+  // --- DIALOG HELPER METHODS ---
 
   void _showEditDialog(BuildContext context, bool isDarkMode) {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        backgroundColor: Colors.white,
+        backgroundColor: isDarkMode ? const Color(0xFF2C2C2E) : Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('Edit Profile'),
+        title: Text(
+          'Edit Profile',
+          style: TextStyle(color: isDarkMode ? Colors.white : Colors.black),
+        ),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               TextField(
                 controller: _nameController,
+                style: TextStyle(color: isDarkMode ? Colors.white : Colors.black),
                 decoration: InputDecoration(
                   labelText: 'Full Name',
+                  prefixIcon: const Icon(Icons.person),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  prefixIcon: const Icon(Icons.person),
                 ),
               ),
               const SizedBox(height: 16),
               TextField(
                 controller: _phoneController,
+                keyboardType: TextInputType.phone,
+                style: TextStyle(color: isDarkMode ? Colors.white : Colors.black),
                 decoration: InputDecoration(
                   labelText: 'Phone Number',
+                  prefixIcon: const Icon(Icons.phone),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  prefixIcon: const Icon(Icons.phone),
                 ),
               ),
             ],
@@ -665,8 +737,83 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
             ),
             child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showSecurityDialog(BuildContext context, bool isDarkMode) {
+    final authProvider = Provider.of<AuthProvider>(context, listen: false);
+    final email = authProvider.firebaseUser?.email ?? '';
+
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: isDarkMode ? const Color(0xFF2C2C2E) : Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(
+          'Passwords & Security',
+          style: TextStyle(
+            color: isDarkMode ? Colors.white : Colors.black,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Your account is secured via Firebase Authentication.',
+              style: TextStyle(
+                fontSize: 14,
+                color: isDarkMode ? Colors.white70 : Colors.black87,
+              ),
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton.icon(
+              onPressed: () async {
+                if (email.isNotEmpty) {
+                  try {
+                    await FirebaseAuth.instance
+                        .sendPasswordResetEmail(email: email);
+                    if (context.mounted) {
+                      Navigator.pop(context);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Password reset email sent to $email'),
+                          backgroundColor: AppColors.success,
+                        ),
+                      );
+                    }
+                  } catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Error: $e'),
+                          backgroundColor: AppColors.error,
+                        ),
+                      );
+                    }
+                  }
+                }
+              },
+              icon: const Icon(Icons.lock_reset),
+              label: const Text('Reset Password via Email'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
           ),
         ],
       ),
@@ -677,15 +824,19 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        backgroundColor: Colors.white,
+        backgroundColor: isDarkMode ? const Color(0xFF2C2C2E) : Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('Update Location'),
+        title: Text(
+          'Update Location & Address',
+          style: TextStyle(color: isDarkMode ? Colors.white : Colors.black),
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
               controller: _addressController,
               maxLines: 2,
+              style: TextStyle(color: isDarkMode ? Colors.white : Colors.black),
               decoration: InputDecoration(
                 labelText: 'Address',
                 border: OutlineInputBorder(
@@ -704,6 +855,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
               label: const Text('Use Current Location'),
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.success,
+                foregroundColor: Colors.white,
               ),
             ),
           ],
@@ -720,12 +872,50 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
             ),
             child: const Text('Save'),
           ),
         ],
       ),
     );
+  }
+
+  Future<void> _handleLogout(BuildContext context, AuthProvider authProvider) async {
+    HapticFeedback.lightImpact();
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Theme.of(context).brightness == Brightness.dark
+            ? const Color(0xFF2C2C2E)
+            : Colors.white,
+        title: const Text('Logout'),
+        content: const Text('Are you sure you want to logout?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.error,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Logout'),
+          ),
+        ],
+      ),
+    );
+    if (confirm == true && mounted) {
+      await authProvider.logout();
+      if (mounted) {
+        Navigator.of(context).pushNamedAndRemoveUntil(
+          AppRoutes.login,
+          (route) => false,
+        );
+      }
+    }
   }
 
   Stream<Map<String, dynamic>> _getClientStats(String clientId) {
@@ -755,7 +945,6 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
         }
       }
 
-      // Get total spent from user profile (primary source)
       double totalSpent = 0.0;
       try {
         final userDoc = await FirebaseFirestore.instance
@@ -768,12 +957,11 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
               0.0;
         }
 
-        // If total_spent is 0 or not set, use calculated value
         if (totalSpent == 0.0 && calculatedSpent > 0.0) {
           totalSpent = calculatedSpent;
         }
       } catch (e) {
-        print('Error fetching user total spent: $e');
+        debugPrint('Error fetching user total spent: $e');
         totalSpent = calculatedSpent;
       }
 
@@ -809,7 +997,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: AppColors.primary.withOpacity(0.1),
+                  color: AppColors.primary.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Column(
@@ -870,7 +1058,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
               _buildFAQItem('Payment and pricing information', isDarkMode),
               _buildFAQItem('How to rate a mechanic', isDarkMode),
               const SizedBox(height: 16),
-              Center(
+              const Center(
                 child: Text(
                   'Visit our website for more details.',
                   style: TextStyle(
@@ -889,7 +1077,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
             style: TextButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
             ),
-            child: Text(
+            child: const Text(
               'Close',
               style: TextStyle(
                 color: AppColors.primary,
@@ -923,7 +1111,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: AppColors.primary.withOpacity(0.1),
+              color: AppColors.primary.withValues(alpha: 0.1),
               borderRadius: BorderRadius.circular(10),
             ),
             child: Icon(icon, color: AppColors.primary, size: 24),
@@ -944,7 +1132,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                 const SizedBox(height: 4),
                 Text(
                   subtitle,
-                  style: TextStyle(
+                  style: const TextStyle(
                     fontSize: 13,
                     color: AppColors.primary,
                     fontWeight: FontWeight.w500,
@@ -968,7 +1156,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
             margin: const EdgeInsets.only(top: 6),
             width: 6,
             height: 6,
-            decoration: BoxDecoration(
+            decoration: const BoxDecoration(
               color: AppColors.primary,
               shape: BoxShape.circle,
             ),
@@ -1072,6 +1260,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
             label: const Text('View Details'),
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
             ),
           ),
         ],
@@ -1135,7 +1324,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                         color: isDarkMode ? Colors.grey[800] : Colors.grey[100],
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
-                          color: AppColors.primary.withOpacity(0.3),
+                          color: AppColors.primary.withValues(alpha: 0.3),
                         ),
                       ),
                       child: Column(
@@ -1167,7 +1356,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                 ),
                                 decoration: BoxDecoration(
                                   color:
-                                      _getStatusColor(status).withOpacity(0.2),
+                                      _getStatusColor(status).withValues(alpha: 0.2),
                                   borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Text(
@@ -1333,6 +1522,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.error,
+              foregroundColor: Colors.white,
             ),
             child: const Text('Cancel Request'),
           ),

@@ -95,29 +95,29 @@ class MechanicBottomNav extends StatelessWidget {
     required ThemeProvider themeProvider,
   }) {
     final isSelected = currentIndex == index;
-    final color = isSelected
-        ? AppColors.accent
-        : themeProvider.isDarkMode
-            ? AppColors.darkTextSecondary
-            : AppColors.lightTextSecondary;
 
     return InkWell(
       onTap: () => onTap(index),
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+      borderRadius: BorderRadius.circular(20),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
           color: isSelected
-              ? AppColors.accent.withOpacity(0.1)
+              ? AppColors.primaryButton
               : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(20),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
               icon,
-              color: color,
+              color: isSelected
+                  ? Colors.white
+                  : (themeProvider.isDarkMode
+                      ? AppColors.darkTextSecondary
+                      : AppColors.lightTextSecondary),
               size: 22,
             ),
             const SizedBox(height: 2),
@@ -128,9 +128,13 @@ class MechanicBottomNav extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: color,
+                  color: isSelected
+                      ? Colors.white
+                      : (themeProvider.isDarkMode
+                          ? AppColors.darkTextSecondary
+                          : AppColors.lightTextSecondary),
                   fontSize: 11,
-                  fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
                 ),
               ),
             ),

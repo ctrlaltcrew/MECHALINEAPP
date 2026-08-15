@@ -1,3 +1,7 @@
+import 'dart:ui' as ui;
+import 'dart:convert';
+import 'dart:math' as math;
+import 'package:http/http.dart' as http;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -14,12 +18,26 @@ import 'package:mechaline/screens/client/client_service_history_screen.dart';
 import 'package:mechaline/screens/client/client_active_request_screen.dart';
 import 'package:mechaline/screens/client/client_chats_list_screen.dart';
 import 'package:mechaline/screens/client/client_chat_screen.dart';
+import 'package:mechaline/screens/client/workshop_details_screen.dart';
+import 'package:mechaline/screens/client/client_bookings_screen.dart';
 import 'package:mechaline/screens/mechanic/mechanic_profile_screen.dart';
 import 'package:mechaline/services/chat_service.dart';
 import 'package:mechaline/utils/constants.dart';
 import 'package:mechaline/widgets/client_bottom_nav.dart';
 import 'package:mechaline/services/service_request_service.dart';
 import 'package:mechaline/services/location_service.dart';
+
+class _RouteInfo {
+  final List<LatLng> points;
+  final double distanceKm;
+  final int durationMinutes;
+
+  _RouteInfo({
+    required this.points,
+    required this.distanceKm,
+    required this.durationMinutes,
+  });
+}
 
 class ClientDashboardScreen extends StatefulWidget {
   const ClientDashboardScreen({super.key});
@@ -35,11 +53,27 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
   bool _hasActiveRequest = false;
   ServiceRequest? _activeRequest;
 
-  // Mechanic discovery
+  // Persistent user location
+  LatLng? _userLocation;
+  bool _isLoadingLocation = true;
+
+  // Mechanic discovery & street routing
   List<app_models.User> _nearbyMechanics = [];
   Set<Marker> _markers = {};
+  Set<Polyline> _polylines = {};
+  BitmapDescriptor? _wrenchIcon;
+  bool _isRoutingLoading = false;
   bool _isLoadingMechanics = false;
   app_models.User? _selectedMechanic;
+  double? _routeDistanceKm;
+  int? _routeDurationMin;
+  final ScrollController _horizontalExploreScrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _horizontalExploreScrollController.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -51,6 +85,19 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
     final uid = authProvider.firebaseUser?.uid;
     final userType = await authProvider.getUserType();
+
+    try {
+      final loc = await LocationService().getCurrentLocation();
+      if (loc.latitude != null && loc.longitude != null) {
+        _userLocation = LatLng(loc.latitude!, loc.longitude!);
+      }
+    } catch (e) {
+      debugPrint('Error getting initial location: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _isLoadingLocation = false);
+      }
+    }
 
     if (uid != null && userType != null) {
       final activeRequests = await ServiceRequestService().getActiveRequests();
@@ -103,138 +150,141 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
         }
       },
       child: Scaffold(
-        appBar: AppBar(
-          automaticallyImplyLeading: false,
-          title: Text(
-            _getAppBarTitle(),
-            style: const TextStyle(fontWeight: FontWeight.bold),
-          ),
-          actions: [
-            // Theme toggle
-            IconButton(
-              icon: Icon(isDarkMode ? Icons.light_mode : Icons.dark_mode),
-              onPressed: () => themeProvider.toggleTheme(),
-            ),
-            // Service Requests / Proposed Fares selector button
-            Consumer<AuthProvider>(
-              builder: (context, authProvider, _) {
-                final uid = authProvider.firebaseUser?.uid;
-                if (uid == null) return const SizedBox.shrink();
+        appBar: (_currentIndex == 0 ||
+                _currentIndex == 1 ||
+                _currentIndex == 2 ||
+                _currentIndex == 3 ||
+                _currentIndex == 4)
+            ? null
+            : AppBar(
+                automaticallyImplyLeading: false,
+                title: Text(
+                  _getAppBarTitle(),
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                actions: [
+                  IconButton(
+                    icon: Icon(isDarkMode ? Icons.light_mode : Icons.dark_mode),
+                    onPressed: () => themeProvider.toggleTheme(),
+                  ),
+                  Consumer<AuthProvider>(
+                    builder: (context, authProvider, _) {
+                      final uid = authProvider.firebaseUser?.uid;
+                      if (uid == null) return const SizedBox.shrink();
 
-                return StreamBuilder<QuerySnapshot>(
-                  stream: FirebaseFirestore.instance
-                      .collection('serviceRequests')
-                      .where('client_id', isEqualTo: uid)
-                      .snapshots(),
-                  builder: (context, requestSnapshot) {
-                    return StreamBuilder<QuerySnapshot>(
-                      stream: FirebaseFirestore.instance
-                          .collection('fares')
-                          .snapshots(),
-                      builder: (context, fareSnapshot) {
-                        bool hasPendingFareReview = false;
+                      return StreamBuilder<QuerySnapshot>(
+                        stream: FirebaseFirestore.instance
+                            .collection('serviceRequests')
+                            .where('client_id', isEqualTo: uid)
+                            .snapshots(),
+                        builder: (context, requestSnapshot) {
+                          return StreamBuilder<QuerySnapshot>(
+                            stream: FirebaseFirestore.instance
+                                .collection('fares')
+                                .snapshots(),
+                            builder: (context, fareSnapshot) {
+                              bool hasPendingFareReview = false;
 
-                        if (requestSnapshot.hasData &&
-                            fareSnapshot.hasData &&
-                            requestSnapshot.data!.docs.isNotEmpty) {
-                          final clientRequestIds = requestSnapshot.data!.docs
-                              .map((d) => d.id)
-                              .toSet();
+                              if (requestSnapshot.hasData &&
+                                  fareSnapshot.hasData &&
+                                  requestSnapshot.data!.docs.isNotEmpty) {
+                                final clientRequestIds = requestSnapshot.data!.docs
+                                    .map((d) => d.id)
+                                    .toSet();
 
-                          for (var doc in fareSnapshot.data!.docs) {
-                            final data = doc.data() as Map<String, dynamic>;
-                            final reqId = data['service_request_id'];
-                            if (clientRequestIds.contains(reqId)) {
-                              final clientConfirmed =
-                                  data['client_confirmed'] ?? false;
-                              final mechanicConfirmed =
-                                  data['mechanic_confirmed'] ?? false;
-                              if (mechanicConfirmed && !clientConfirmed) {
-                                hasPendingFareReview = true;
-                                break;
+                                for (var doc in fareSnapshot.data!.docs) {
+                                  final data = doc.data() as Map<String, dynamic>;
+                                  final reqId = data['service_request_id'];
+                                  if (clientRequestIds.contains(reqId)) {
+                                    final clientConfirmed =
+                                        data['client_confirmed'] ?? false;
+                                    final mechanicConfirmed =
+                                        data['mechanic_confirmed'] ?? false;
+                                    if (mechanicConfirmed && !clientConfirmed) {
+                                      hasPendingFareReview = true;
+                                      break;
+                                    }
+                                  }
+                                }
                               }
-                            }
-                          }
-                        }
 
-                        return IconButton(
-                          icon: Stack(
-                            children: [
-                              const Icon(Icons.attach_money, size: 28),
-                              if (hasPendingFareReview)
-                                Positioned(
-                                  right: 0,
-                                  top: 0,
-                                  child: Container(
-                                    padding: const EdgeInsets.all(4),
-                                    decoration: const BoxDecoration(
-                                      color: Colors.red,
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: const Text(
-                                      '!',
-                                      style: TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold,
+                              return IconButton(
+                                icon: Stack(
+                                  children: [
+                                    const Icon(Icons.attach_money, size: 28),
+                                    if (hasPendingFareReview)
+                                      Positioned(
+                                        right: 0,
+                                        top: 0,
+                                        child: Container(
+                                          padding: const EdgeInsets.all(4),
+                                          decoration: const BoxDecoration(
+                                            color: Colors.red,
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: const Text(
+                                            '!',
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ),
                                       ),
-                                    ),
-                                  ),
+                                  ],
                                 ),
-                            ],
-                          ),
-                          onPressed: () {
-                            if (authProvider.firebaseUser != null) {
-                              _showServiceRequestsSelector(
-                                  context, authProvider.firebaseUser!.uid);
-                            }
-                          },
-                          tooltip: hasPendingFareReview
-                              ? 'New Fare Proposal - Review Required'
-                              : 'View Service Requests & Fares',
-                        );
-                      },
-                    );
-                  },
-                );
-              },
-            ),
-            // Profile button
-            Consumer<AuthProvider>(
-              builder: (context, authProvider, child) {
-                return FutureBuilder<Map<String, dynamic>?>(
-                  future: authProvider.getUserProfile().catchError((e) {
-                    debugPrint('Error getting user profile: $e');
-                    return null;
-                  }),
-                  builder: (context, snapshot) {
-                    final name = snapshot.data?['name'] ?? 'User';
-                    return IconButton(
-                      icon: CircleAvatar(
-                        radius: 16,
-                        backgroundColor: AppColors.primary,
-                        child: Text(
-                          name.isNotEmpty ? name[0].toUpperCase() : 'U',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                      onPressed: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const ClientProfileScreen(),
-                          ),
-                        );
-                      },
-                    );
-                  },
-                );
-              },
-            ),
-          ],
-        ),
+                                onPressed: () {
+                                  if (authProvider.firebaseUser != null) {
+                                    _showServiceRequestsSelector(
+                                        context, authProvider.firebaseUser!.uid);
+                                  }
+                                },
+                                tooltip: hasPendingFareReview
+                                    ? 'New Fare Proposal - Review Required'
+                                    : 'View Service Requests & Fares',
+                              );
+                            },
+                          );
+                        },
+                      );
+                    },
+                  ),
+                  Consumer<AuthProvider>(
+                    builder: (context, authProvider, child) {
+                      return FutureBuilder<Map<String, dynamic>?>(
+                        future: authProvider.getUserProfile().catchError((e) {
+                          debugPrint('Error getting user profile: $e');
+                          return null;
+                        }),
+                        builder: (context, snapshot) {
+                          final name = snapshot.data?['name'] ?? 'User';
+                          return IconButton(
+                            icon: CircleAvatar(
+                              radius: 16,
+                              backgroundColor: AppColors.primary,
+                              child: Text(
+                                name.isNotEmpty ? name[0].toUpperCase() : 'U',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            onPressed: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const ClientProfileScreen(),
+                                ),
+                              );
+                            },
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ],
+              ),
         body: _buildBody(),
         floatingActionButton: _currentIndex == 0 && !_hasActiveRequest
             ? FloatingActionButton.extended(
@@ -269,12 +319,14 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
   String _getAppBarTitle() {
     switch (_currentIndex) {
       case 0:
-        return 'Dashboard';
+        return 'Home';
       case 1:
-        return 'My Chats';
+        return 'Explore Mechanics';
       case 2:
-        return 'Service History';
+        return 'My Bookings';
       case 3:
+        return 'My Chats';
+      case 4:
         return 'Profile';
       default:
         return 'MechaLine';
@@ -302,7 +354,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                           icon: const Icon(Icons.arrow_back,
                               color: Colors.white, size: 20),
                           label: const Text(
-                            'Back to Dashboard Map',
+                            'Back to Dashboard',
                             style: TextStyle(
                               color: Colors.white,
                               fontWeight: FontWeight.bold,
@@ -334,73 +386,1018 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                   const Expanded(child: ClientActiveRequestScreen()),
                 ],
               )
-            : _buildMapView();
+            : _buildDashboardHomeView();
       case 1:
-        return const ClientChatsListScreen();
+        return _buildMapView();
       case 2:
-        return const ClientServiceHistoryScreen();
+        return const ClientBookingsScreen();
       case 3:
+        return const ClientChatsListScreen();
+      case 4:
         return const ClientProfileScreen();
       default:
         return const Center(child: Text('Page not found'));
     }
   }
 
+  Widget _buildDashboardHomeView() {
+    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
+    final bgColor =
+        isDarkMode ? AppColors.darkBackground : const Color(0xFFF7F7F7);
+
+    return Container(
+      color: bgColor,
+      child: SafeArea(
+        child: RefreshIndicator(
+          onRefresh: _loadNearbyMechanics,
+          color: AppColors.primary,
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding:
+                const EdgeInsets.symmetric(horizontal: 20.0, vertical: 16.0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // 1. Header Row: Avatar, Greeting, Dollar Sign Corner, Bell Corner
+                _buildTopHeader(context, isDarkMode),
+
+                const SizedBox(height: 24),
+
+                // 2. Large Bold Headline Hero Section
+                Text(
+                  'Find Trusted\nMechanics\nNear You',
+                  style: TextStyle(
+                    fontSize: 34,
+                    fontWeight: FontWeight.w800,
+                    height: 1.12,
+                    letterSpacing: -0.8,
+                    color: isDarkMode ? Colors.white : const Color(0xFF181818),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Get fast, reliable car repair and maintenance services from verified mechanics in your area.',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    height: 1.45,
+                    color:
+                        isDarkMode ? Colors.white70 : const Color(0xFF666666),
+                  ),
+                ),
+
+                const SizedBox(height: 20),
+
+                // 3. Search Bar
+                Container(
+                  decoration: BoxDecoration(
+                    color: isDarkMode ? const Color(0xFF2C2C2E) : Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black
+                            .withValues(alpha: isDarkMode ? 0.2 : 0.04),
+                        blurRadius: 12,
+                        offset: const Offset(0, 3),
+                      ),
+                    ],
+                  ),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: _searchNearbyMechanics,
+                      borderRadius: BorderRadius.circular(16),
+                      child: Padding(
+                        padding: const EdgeInsets.only(
+                            left: 16, right: 6, top: 6, bottom: 6),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Find mechanics near me',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: isDarkMode
+                                      ? Colors.white60
+                                      : const Color(0xFF9E9E9E),
+                                  fontWeight: FontWeight.w400,
+                                ),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: isDarkMode
+                                    ? Colors.white12
+                                    : const Color(0xFF1E1E1E),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: const Icon(
+                                Icons.search,
+                                color: Colors.white,
+                                size: 20,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 24),
+
+                // 4. Service Category Cards Horizontal Scroll
+                SizedBox(
+                  height: 160,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    children: [
+                      _buildServiceCard(
+                        icon: Icons.battery_charging_full,
+                        title: 'Battery\nReplacement',
+                        subtitle: 'Replace battery with top mechanics',
+                        isDarkMode: isDarkMode,
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  const ClientRequestServiceScreen(),
+                            ),
+                          );
+                        },
+                      ),
+                      _buildServiceCard(
+                        icon: Icons.minor_crash,
+                        title: 'Engine\nReplacement',
+                        subtitle: 'Repair your engine with senior mechanics',
+                        isDarkMode: isDarkMode,
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  const ClientRequestServiceScreen(),
+                            ),
+                          );
+                        },
+                      ),
+                      _buildServiceCard(
+                        icon: Icons.build,
+                        title: 'Full Car\nService',
+                        subtitle: 'Replace battery with top mechanics',
+                        isDarkMode: isDarkMode,
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  const ClientRequestServiceScreen(),
+                            ),
+                          );
+                        },
+                      ),
+                      _buildServiceCard(
+                        icon: Icons.local_shipping,
+                        title: 'Cargo &\nTowing',
+                        subtitle: 'Reliable towing & heavy assistance',
+                        isDarkMode: isDarkMode,
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  const ClientRequestServiceScreen(),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 24),
+
+                // 5. Big Red "Request a Mechanic" CTA Button
+                SizedBox(
+                  width: double.infinity,
+                  height: 56,
+                  child: ElevatedButton(
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const ClientRequestServiceScreen(),
+                        ),
+                      );
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    child: const Text(
+                      'Request a Mechanic',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 28),
+
+                // 6. "Near by mechanics" Header Row & Map Preview
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Near by mechanics',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: isDarkMode
+                                ? Colors.white
+                                : const Color(0xFF1E1E1E),
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${_nearbyMechanics.isNotEmpty ? _nearbyMechanics.length : 8} mechanics found near you',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color:
+                                isDarkMode ? Colors.white60 : Colors.grey[600],
+                          ),
+                        ),
+                      ],
+                    ),
+                    IconButton(
+                      icon: Icon(
+                        Icons.tune,
+                        color: isDarkMode
+                            ? Colors.white70
+                            : const Color(0xFF1E1E1E),
+                      ),
+                      onPressed: _searchNearbyMechanics,
+                      tooltip: 'Filter mechanics',
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 12),
+
+                // Map Card Container
+                Container(
+                  height: 240,
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(20),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.06),
+                        blurRadius: 10,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(20),
+                    child: Stack(
+                      children: [
+                        _buildInteractiveMapWidget(isDarkMode),
+                        Positioned(
+                          bottom: 12,
+                          right: 12,
+                          child: FloatingActionButton.small(
+                            heroTag: 'map_refresh_btn',
+                            onPressed: _loadNearbyMechanics,
+                            backgroundColor: AppColors.primary,
+                            child: _isLoadingMechanics
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      color: Colors.white,
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.refresh,
+                                    color: Colors.white, size: 18),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 20),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopHeader(BuildContext context, bool isDarkMode) {
+    final themeProvider = Provider.of<ThemeProvider>(context, listen: false);
+
+    return Consumer<AuthProvider>(
+      builder: (context, authProvider, _) {
+        final uid = authProvider.firebaseUser?.uid;
+
+        return FutureBuilder<Map<String, dynamic>?>(
+          future: authProvider.getUserProfile().catchError((e) {
+            debugPrint('Error getting user profile: $e');
+            return null;
+          }),
+          builder: (context, snapshot) {
+            final fullName = snapshot.data?['name'] ??
+                authProvider.firebaseUser?.displayName ??
+                'John';
+            final firstName = fullName.trim().isNotEmpty
+                ? fullName.trim().split(' ').first
+                : 'User';
+            final profileImg = snapshot.data?['profileImage'] ??
+                snapshot.data?['avatar'] as String?;
+
+            return Row(
+              children: [
+                // Avatar
+                GestureDetector(
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const ClientProfileScreen(),
+                      ),
+                    );
+                  },
+                  child: CircleAvatar(
+                    radius: 22,
+                    backgroundColor:
+                        isDarkMode ? Colors.grey[800] : const Color(0xFF1E1E1E),
+                    backgroundImage:
+                        profileImg != null && profileImg.isNotEmpty
+                            ? NetworkImage(profileImg)
+                            : null,
+                    child: profileImg == null || profileImg.isEmpty
+                        ? Text(
+                            firstName.isNotEmpty
+                                ? firstName[0].toUpperCase()
+                                : 'U',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 18,
+                            ),
+                          )
+                        : null,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                // Greeting text
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'Hey! $firstName',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: isDarkMode
+                              ? Colors.white
+                              : const Color(0xFF1A1A1A),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Ready to book a mechanic',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDarkMode
+                              ? Colors.white60
+                              : const Color(0xFF757575),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                // Top Right Action Buttons: Dollar Sign Corner & Bell Corner
+                if (uid != null)
+                  StreamBuilder<QuerySnapshot>(
+                    stream: FirebaseFirestore.instance
+                        .collection('serviceRequests')
+                        .where('client_id', isEqualTo: uid)
+                        .snapshots(),
+                    builder: (context, requestSnapshot) {
+                      return StreamBuilder<QuerySnapshot>(
+                        stream: FirebaseFirestore.instance
+                            .collection('fares')
+                            .snapshots(),
+                        builder: (context, fareSnapshot) {
+                          bool hasPendingFareReview = false;
+                          int activeRequestCount = 0;
+
+                          if (requestSnapshot.hasData) {
+                            final docs = requestSnapshot.data!.docs;
+                            final clientRequestIds =
+                                docs.map((d) => d.id).toSet();
+
+                            activeRequestCount = docs.where((d) {
+                              final st =
+                                  (d.data() as Map<String, dynamic>)['status'];
+                              return st == 'pending' ||
+                                  st == 'accepted' ||
+                                  st == 'in_progress';
+                            }).length;
+
+                            if (fareSnapshot.hasData) {
+                              for (var doc in fareSnapshot.data!.docs) {
+                                final data = doc.data() as Map<String, dynamic>;
+                                final reqId = data['service_request_id'];
+                                if (clientRequestIds.contains(reqId)) {
+                                  final clientConfirmed =
+                                      data['client_confirmed'] ?? false;
+                                  final mechanicConfirmed =
+                                      data['mechanic_confirmed'] ?? false;
+                                  if (mechanicConfirmed && !clientConfirmed) {
+                                    hasPendingFareReview = true;
+                                    break;
+                                  }
+                                }
+                              }
+                            }
+                          }
+
+                          return Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              // Dollar Sign Corner Button (Active Requests & Fares)
+                              _buildCircularHeaderButton(
+                                icon: Icons.attach_money,
+                                badgeText: hasPendingFareReview
+                                    ? '!'
+                                    : (activeRequestCount > 0
+                                        ? '$activeRequestCount'
+                                        : null),
+                                badgeColor: hasPendingFareReview
+                                    ? Colors.red
+                                    : Colors.green,
+                                isDarkMode: isDarkMode,
+                                tooltip: 'Active Requests & Fares',
+                                onTap: () => _showServiceRequestsSelector(
+                                    context, uid),
+                              ),
+                              const SizedBox(width: 8),
+                              // Bell Icon Corner Button (Notifications / Active Request Alert)
+                              _buildCircularHeaderButton(
+                                icon: Icons.notifications_none_outlined,
+                                badgeText: _hasActiveRequest ? '1' : null,
+                                badgeColor: AppColors.primary,
+                                isDarkMode: isDarkMode,
+                                tooltip: 'Notifications',
+                                onTap: () {
+                                  if (_hasActiveRequest) {
+                                    setState(() {
+                                      _currentIndex = 0;
+                                    });
+                                  } else {
+                                    _showServiceRequestsSelector(context, uid);
+                                  }
+                                },
+                              ),
+                              const SizedBox(width: 4),
+                              // Theme Toggle Button
+                              IconButton(
+                                icon: Icon(
+                                  isDarkMode
+                                      ? Icons.light_mode
+                                      : Icons.dark_mode,
+                                  size: 20,
+                                  color: isDarkMode
+                                      ? Colors.white70
+                                      : Colors.black87,
+                                ),
+                                onPressed: () => themeProvider.toggleTheme(),
+                                tooltip: 'Toggle theme',
+                              ),
+                            ],
+                          );
+                        },
+                      );
+                    },
+                  ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildCircularHeaderButton({
+    required IconData icon,
+    required bool isDarkMode,
+    required VoidCallback onTap,
+    String? badgeText,
+    Color badgeColor = Colors.red,
+    String? tooltip,
+  }) {
+    return Tooltip(
+      message: tooltip ?? '',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(22),
+        child: Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: isDarkMode
+                ? const Color(0xFF2C2C2E)
+                : const Color(0xFFEFEFEF),
+            shape: BoxShape.circle,
+          ),
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 22,
+                color: isDarkMode ? Colors.white : const Color(0xFF1E1E1E),
+              ),
+              if (badgeText != null)
+                Positioned(
+                  top: 4,
+                  right: 4,
+                  child: Container(
+                    padding: const EdgeInsets.all(2),
+                    constraints:
+                        const BoxConstraints(minWidth: 14, minHeight: 14),
+                    decoration: BoxDecoration(
+                      color: badgeColor,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Text(
+                      badgeText,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 9,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildServiceCard({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+    required bool isDarkMode,
+  }) {
+    return Container(
+      width: 170,
+      margin: const EdgeInsets.only(right: 12),
+      decoration: BoxDecoration(
+        color: isDarkMode ? const Color(0xFF2C2C2E) : Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDarkMode ? 0.2 : 0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(20),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color:
+                        isDarkMode ? Colors.white10 : const Color(0xFFF4F4F4),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Icon(
+                    icon,
+                    size: 28,
+                    color: isDarkMode ? Colors.white : Colors.black,
+                  ),
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        height: 1.15,
+                        color: isDarkMode ? Colors.white : Colors.black,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: isDarkMode ? Colors.white60 : Colors.grey[600],
+                        height: 1.25,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildInteractiveMapWidget(bool isDarkMode) {
+    if (_isLoadingLocation && _userLocation == null) {
+      return Container(
+        color: isDarkMode ? const Color(0xFF2C2C2E) : Colors.grey[100],
+        child: const Center(
+          child: CircularProgressIndicator(color: AppColors.primary),
+        ),
+      );
+    }
+
+    final target = _userLocation ??
+        const LatLng(AppConstants.defaultLatitude, AppConstants.defaultLongitude);
+
+    return GoogleMap(
+      initialCameraPosition: CameraPosition(
+        target: target,
+        zoom: 13,
+      ),
+      myLocationEnabled: true,
+      myLocationButtonEnabled: false,
+      zoomControlsEnabled: false,
+      mapType: MapType.normal,
+      markers: _markers,
+      onMapCreated: (controller) {
+        _mapController = controller;
+        if (isDarkMode) {
+          controller.setMapStyle(_darkMapStyle);
+        }
+      },
+    );
+  }
+
+  Future<BitmapDescriptor> _createWrenchMarkerIcon() async {
+    final pictureRecorder = ui.PictureRecorder();
+    final canvas = Canvas(pictureRecorder);
+    const size = 64.0;
+    const center = Offset(32.0, 32.0);
+    const radius = 24.0;
+
+    // Dark circle background matching mockup (#1E1E1E)
+    final bgPaint = Paint()
+      ..color = const Color(0xFF1E1E1E)
+      ..style = PaintingStyle.fill;
+    canvas.drawCircle(center, radius, bgPaint);
+
+    // Crisp white border stroke around circle
+    final borderPaint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5;
+    canvas.drawCircle(center, radius, borderPaint);
+
+    // White Wrench Icon inside canvas
+    final textPainter = TextPainter(textDirection: ui.TextDirection.ltr);
+    textPainter.text = TextSpan(
+      text: String.fromCharCode(Icons.build_rounded.codePoint),
+      style: TextStyle(
+        fontSize: 26,
+        fontFamily: Icons.build_rounded.fontFamily,
+        package: Icons.build_rounded.fontPackage,
+        color: Colors.white,
+      ),
+    );
+    textPainter.layout();
+    textPainter.paint(
+      canvas,
+      Offset(center.dx - textPainter.width / 2, center.dy - textPainter.height / 2),
+    );
+
+    final img = await pictureRecorder.endRecording().toImage(64, 64);
+    final data = await img.toByteData(format: ui.ImageByteFormat.png);
+    return BitmapDescriptor.bytes(data!.buffer.asUint8List());
+  }
+
+  List<app_models.User> _getFallbackDemoMechanics(double lat, double lng) {
+    return [
+      app_models.User(
+        id: 'demo_shop_1',
+        name: 'Auto Mach shop',
+        email: 'automach@example.com',
+        userType: 'mechanic',
+        shopName: 'Auto Mach shop',
+        address: 'Johar Town, Lahore',
+        rating: 4.7,
+        phone: '+923001234567',
+        isOnline: true,
+        profileImage:
+            'https://images.unsplash.com/photo-1486006920555-c77dce18193b?q=80&w=600&auto=format&fit=crop',
+        location: {'lat': lat + 0.0120, 'lng': lng - 0.0100},
+        skills: ['General Repair', 'Diagnostics', 'Engine Repair'],
+      ),
+      app_models.User(
+        id: 'demo_shop_2',
+        name: 'Al Makkah Autos',
+        email: 'almakkah@example.com',
+        userType: 'mechanic',
+        shopName: 'Al Makkah Autos',
+        address: 'Gulberg H-3, Lahore',
+        rating: 4.8,
+        phone: '+923007654321',
+        isOnline: true,
+        profileImage:
+            'https://images.unsplash.com/photo-1617814076367-b759c7d7e738?q=80&w=600&auto=format&fit=crop',
+        location: {'lat': lat - 0.0110, 'lng': lng + 0.0140},
+        skills: ['Auto Electrician', 'Battery Replacement', 'AC Repair'],
+      ),
+      app_models.User(
+        id: 'demo_shop_3',
+        name: 'Auto Spot',
+        email: 'autospot@example.com',
+        userType: 'mechanic',
+        shopName: 'Auto Spot',
+        address: 'Johar Town, Lahore',
+        rating: 4.7,
+        phone: '+923009876543',
+        isOnline: true,
+        profileImage:
+            'https://images.unsplash.com/photo-1517524008697-84bbe3c3fd98?q=80&w=600&auto=format&fit=crop',
+        location: {'lat': lat + 0.0180, 'lng': lng + 0.0120},
+        skills: ['Oil Change', 'Tune-up', 'Wheel Alignment'],
+      ),
+      app_models.User(
+        id: 'demo_shop_4',
+        name: 'Lahore Auto Care',
+        email: 'lahoreautocare@example.com',
+        userType: 'mechanic',
+        shopName: 'Lahore Auto Care',
+        address: 'Anarkali, Lahore',
+        rating: 4.9,
+        phone: '+923005551212',
+        isOnline: true,
+        profileImage:
+            'https://images.unsplash.com/photo-1503376780353-7e6692767b70?q=80&w=600&auto=format&fit=crop',
+        location: {'lat': lat - 0.0150, 'lng': lng - 0.0130},
+        skills: ['Suspension', 'Brake Repair', 'Car Wash'],
+      ),
+      app_models.User(
+        id: 'demo_shop_5',
+        name: 'Pak Mechanic Workshop',
+        email: 'pakmechanic@example.com',
+        userType: 'mechanic',
+        shopName: 'Pak Mechanic Workshop',
+        address: 'Mall Rd, Lahore',
+        rating: 4.6,
+        phone: '+923004443322',
+        isOnline: true,
+        profileImage:
+            'https://images.unsplash.com/photo-1580273916550-e323be2ae537?q=80&w=600&auto=format&fit=crop',
+        location: {'lat': lat + 0.0070, 'lng': lng - 0.0220},
+        skills: ['Engine Overhaul', 'Transmission', 'Car Inspection'],
+      ),
+    ];
+  }
+
+  Future<_RouteInfo> _fetchStreetRoute(LatLng start, LatLng dest) async {
+    try {
+      final url = Uri.parse(
+        'https://router.project-osrm.org/route/v1/driving/'
+        '${start.longitude},${start.latitude};'
+        '${dest.longitude},${dest.latitude}'
+        '?overview=full&geometries=geojson',
+      );
+      final response = await http.get(
+        url,
+        headers: {'User-Agent': 'MechalineApp/1.0 (Mobile App)'},
+      ).timeout(const Duration(seconds: 6));
+
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        final routes = data['routes'] as List?;
+        if (routes != null && routes.isNotEmpty) {
+          final route = routes[0] as Map<String, dynamic>;
+          final double distanceMeters =
+              (route['distance'] as num?)?.toDouble() ?? 0.0;
+          final double durationSeconds =
+              (route['duration'] as num?)?.toDouble() ?? 0.0;
+
+          final geometry = route['geometry'] as Map<String, dynamic>?;
+          final coords = geometry?['coordinates'] as List?;
+          if (coords != null && coords.isNotEmpty) {
+            final points = coords.map((c) {
+              final lng = (c[0] as num).toDouble();
+              final lat = (c[1] as num).toDouble();
+              return LatLng(lat, lng);
+            }).toList();
+
+            return _RouteInfo(
+              points: points,
+              distanceKm: distanceMeters / 1000.0,
+              durationMinutes: (durationSeconds / 60.0).round(),
+            );
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('OSRM Routing error: $e');
+    }
+
+    // Fallback if offline / rate limited
+    final distMeters = LocationService().calculateDistance(start, dest);
+    final distKm = distMeters / 1000.0;
+    final durationMins = math.max(1, (distKm / 30.0 * 60.0).round());
+
+    return _RouteInfo(
+      points: [start, dest],
+      distanceKm: distKm,
+      durationMinutes: durationMins,
+    );
+  }
+
+  Future<void> _selectShopMechanic(app_models.User mechanic) async {
+    setState(() {
+      _selectedMechanic = mechanic;
+      _isRoutingLoading = true;
+      _routeDistanceKm = null;
+      _routeDurationMin = null;
+    });
+
+    final cardIndex = _nearbyMechanics.indexWhere((m) => m.id == mechanic.id);
+    if (cardIndex != -1 && _horizontalExploreScrollController.hasClients) {
+      _horizontalExploreScrollController.animateTo(
+        cardIndex * 284.0,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeInOut,
+      );
+    }
+
+    LatLng userPos = _userLocation ??
+        const LatLng(AppConstants.defaultLatitude, AppConstants.defaultLongitude);
+    try {
+      final loc = await LocationService().getCurrentLocation();
+      if (loc.latitude != null && loc.longitude != null) {
+        userPos = LatLng(loc.latitude!, loc.longitude!);
+        _userLocation = userPos;
+      }
+    } catch (_) {}
+
+    final latRaw = mechanic.location?['lat'] ?? mechanic.location?['latitude'];
+    final lngRaw = mechanic.location?['lng'] ?? mechanic.location?['longitude'];
+    final mechanicLat = latRaw != null ? double.tryParse(latRaw.toString()) : null;
+    final mechanicLng = lngRaw != null ? double.tryParse(lngRaw.toString()) : null;
+
+    if (mechanicLat != null && mechanicLng != null) {
+      final shopPos = LatLng(mechanicLat, mechanicLng);
+      final routeInfo = await _fetchStreetRoute(userPos, shopPos);
+
+      // Dual-layer Google Maps driving polylines (contrast border + vibrant driving blue)
+      final borderPolyline = Polyline(
+        polylineId: PolylineId('route_border_${mechanic.id}'),
+        points: routeInfo.points,
+        color: const Color(0xFF0D47A1),
+        width: 8,
+        jointType: JointType.round,
+        startCap: Cap.roundCap,
+        endCap: Cap.roundCap,
+      );
+
+      final mainPolyline = Polyline(
+        polylineId: PolylineId('route_main_${mechanic.id}'),
+        points: routeInfo.points,
+        color: const Color(0xFF1A73E8),
+        width: 5,
+        jointType: JointType.round,
+        startCap: Cap.roundCap,
+        endCap: Cap.roundCap,
+      );
+
+      if (mounted) {
+        setState(() {
+          _polylines = {borderPolyline, mainPolyline};
+          _routeDistanceKm = routeInfo.distanceKm;
+          _routeDurationMin = routeInfo.durationMinutes;
+          _isRoutingLoading = false;
+        });
+
+        if (_mapController != null && routeInfo.points.isNotEmpty) {
+          final minLat = math.min(userPos.latitude, shopPos.latitude);
+          final maxLat = math.max(userPos.latitude, shopPos.latitude);
+          final minLng = math.min(userPos.longitude, shopPos.longitude);
+          final maxLng = math.max(userPos.longitude, shopPos.longitude);
+
+          final bounds = LatLngBounds(
+            southwest: LatLng(minLat, minLng),
+            northeast: LatLng(maxLat, maxLng),
+          );
+          _mapController!.animateCamera(
+            CameraUpdate.newLatLngBounds(bounds, 80.0),
+          );
+        }
+      }
+    } else {
+      if (mounted) {
+        setState(() => _isRoutingLoading = false);
+      }
+    }
+  }
+
+  void _handleBookNowForSelectedShop() {
+    if (_selectedMechanic == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => WorkshopDetailsScreen(workshop: _selectedMechanic),
+      ),
+    );
+  }
+
   Widget _buildMapView() {
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
 
-    return FutureBuilder(
-      future: LocationService().getCurrentLocation(),
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(
-              child: CircularProgressIndicator(color: AppColors.primary));
-        }
-        if (snapshot.hasError) {
-          return Center(child: Text('Location Error: ${snapshot.error}'));
-        }
-        if (!snapshot.hasData) {
-          return const Center(child: Text('Waiting for location...'));
-        }
+    if (_isLoadingLocation && _userLocation == null) {
+      return Container(
+        color: isDarkMode ? AppColors.darkBackground : const Color(0xFFF7F7F7),
+        child: const Center(
+          child: CircularProgressIndicator(color: AppColors.primary),
+        ),
+      );
+    }
 
-        final location = snapshot.data!;
-        return Stack(
-          children: [
-            GoogleMap(
-              initialCameraPosition: CameraPosition(
-                target: LatLng(location.latitude!, location.longitude!),
-                zoom: 13,
-              ),
-              myLocationEnabled: true,
-              myLocationButtonEnabled: true,
-              mapType: MapType.normal,
-              markers: _markers,
-              padding: EdgeInsets.only(
-                top: 100, // Space for search bar
-                bottom: _nearbyMechanics.isNotEmpty
-                    ? 140
-                    : 80, // Space for refresh button and FAB
-              ),
-              onMapCreated: (controller) {
-                _mapController = controller;
-                if (isDarkMode) {
-                  controller.setMapStyle(_darkMapStyle);
-                }
-              },
-            ),
+    final target = _userLocation ??
+        const LatLng(AppConstants.defaultLatitude, AppConstants.defaultLongitude);
+
+    return Stack(
+      children: [
+        // Full Screen Persistent Map View
+        GoogleMap(
+          initialCameraPosition: CameraPosition(
+            target: target,
+            zoom: 13,
+          ),
+          myLocationEnabled: true,
+          myLocationButtonEnabled: false,
+          zoomControlsEnabled: false,
+          mapType: MapType.normal,
+          markers: _markers,
+          polylines: _polylines,
+          padding: const EdgeInsets.only(top: 100, bottom: 270),
+          onMapCreated: (controller) {
+            _mapController = controller;
+            if (isDarkMode) {
+              controller.setMapStyle(_darkMapStyle);
+            }
+          },
+        ),
+
+            // Top Search Bar Overlay
             Positioned(
-              top: 16,
+              top: MediaQuery.of(context).padding.top + 10,
               left: 16,
               right: 16,
               child: Container(
                 decoration: BoxDecoration(
-                  color: isDarkMode ? AppColors.darkCard : Colors.white,
-                  borderRadius: BorderRadius.circular(12),
+                  color: isDarkMode ? const Color(0xFF2C2C2E) : Colors.white,
+                  borderRadius: BorderRadius.circular(16),
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.black.withOpacity(0.1),
-                      blurRadius: 10,
-                      offset: const Offset(0, 5),
+                      color: Colors.black.withValues(alpha: isDarkMode ? 0.2 : 0.08),
+                      blurRadius: 14,
+                      offset: const Offset(0, 4),
                     ),
                   ],
                 ),
@@ -408,36 +1405,37 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                   color: Colors.transparent,
                   child: InkWell(
                     onTap: _searchNearbyMechanics,
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(16),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 12),
+                      padding: const EdgeInsets.only(
+                          left: 16, right: 6, top: 6, bottom: 6),
                       child: Row(
                         children: [
-                          Icon(Icons.search,
-                              color:
-                                  isDarkMode ? Colors.white70 : Colors.black54),
-                          const SizedBox(width: 12),
-                          Text('Find mechanics near me',
+                          Expanded(
+                            child: Text(
+                              'Find mechanics near me',
                               style: TextStyle(
-                                fontSize: 16,
+                                fontSize: 14,
                                 color: isDarkMode
-                                    ? Colors.white70
-                                    : Colors.black54,
-                              )),
-                          const Spacer(),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: AppColors.primary,
-                              borderRadius: BorderRadius.circular(16),
+                                    ? Colors.white60
+                                    : const Color(0xFF9E9E9E),
+                                fontWeight: FontWeight.w400,
+                              ),
                             ),
-                            child: const Text('Search',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w600,
-                                )),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: isDarkMode
+                                  ? Colors.white12
+                                  : const Color(0xFF1E1E1E),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Icon(
+                              Icons.search,
+                              color: Colors.white,
+                              size: 20,
+                            ),
                           ),
                         ],
                       ),
@@ -447,85 +1445,797 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
               ),
             ),
 
-            // Floating refresh button
-            if (_nearbyMechanics.isNotEmpty)
+            // Floating refresh button (top right under search)
+            Positioned(
+              top: MediaQuery.of(context).padding.top + 76,
+              right: 16,
+              child: FloatingActionButton.small(
+                heroTag: 'explore_refresh_btn',
+                onPressed: _loadNearbyMechanics,
+                backgroundColor: AppColors.primary,
+                child: _isLoadingMechanics
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
+                      )
+                    : const Icon(Icons.refresh, color: Colors.white, size: 18),
+              ),
+            ),
+
+            // Floating Route & Shop Summary Overlay when a mechanic shop is selected
+            if (_selectedMechanic != null)
               Positioned(
-                bottom: 80,
+                bottom: 16,
+                left: 16,
                 right: 16,
                 child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    FloatingActionButton(
-                      heroTag: 'refresh_mechanics',
-                      onPressed: _loadNearbyMechanics,
-                      backgroundColor: AppColors.primary,
-                      child: _isLoadingMechanics
-                          ? const SizedBox(
-                              width: 24,
-                              height: 24,
+                    if (_isRoutingLoading)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 8),
+                        margin: const EdgeInsets.only(bottom: 10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1E1E1E),
+                          borderRadius: BorderRadius.circular(20),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.25),
+                              blurRadius: 10,
+                              offset: const Offset(0, 3),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: const [
+                            SizedBox(
+                              width: 14,
+                              height: 14,
                               child: CircularProgressIndicator(
                                 color: Colors.white,
                                 strokeWidth: 2,
                               ),
-                            )
-                          : const Icon(Icons.refresh, color: Colors.white),
-                    ),
-                    const SizedBox(height: 8),
+                            ),
+                            SizedBox(width: 8),
+                            Text(
+                              'Finding shortest street route...',
+                              style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                    // Shop Short Summary Card
                     Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
+                      padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: AppColors.primary,
-                        borderRadius: BorderRadius.circular(12),
+                        color:
+                            isDarkMode ? const Color(0xFF2C2C2E) : Colors.white,
+                        borderRadius: BorderRadius.circular(20),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black
+                                .withValues(alpha: isDarkMode ? 0.3 : 0.12),
+                            blurRadius: 16,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
                       ),
-                      child: Text(
-                        '${_nearbyMechanics.length} mechanics',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          // Row 1: Back/Cancel Button + Shop Name + Location + Online Tag
+                          Row(
+                            children: [
+                              InkWell(
+                                onTap: () {
+                                  setState(() {
+                                    _selectedMechanic = null;
+                                    _polylines.clear();
+                                    _routeDistanceKm = null;
+                                    _routeDurationMin = null;
+                                  });
+                                },
+                                borderRadius: BorderRadius.circular(20),
+                                child: Container(
+                                  padding: const EdgeInsets.all(6),
+                                  decoration: BoxDecoration(
+                                    color: isDarkMode
+                                        ? Colors.white12
+                                        : const Color(0xFFF2F2F7),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(
+                                    Icons.arrow_back,
+                                    size: 18,
+                                    color: isDarkMode
+                                        ? Colors.white
+                                        : Colors.black87,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _selectedMechanic!.shopName?.isNotEmpty ==
+                                              true
+                                          ? _selectedMechanic!.shopName!
+                                          : (_selectedMechanic!.name.isNotEmpty
+                                              ? _selectedMechanic!.name
+                                              : 'Auto Mech shop'),
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w800,
+                                        color: isDarkMode
+                                            ? Colors.white
+                                            : const Color(0xFF1E1E1E),
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Row(
+                                      children: [
+                                        const Icon(Icons.location_on,
+                                            size: 12, color: Colors.redAccent),
+                                        const SizedBox(width: 2),
+                                        Expanded(
+                                          child: Text(
+                                            _selectedMechanic!
+                                                        .address?.isNotEmpty ==
+                                                    true
+                                                ? _selectedMechanic!.address!
+                                                : 'Johar Town, Lahore',
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: isDarkMode
+                                                  ? Colors.white70
+                                                  : const Color(0xFF666666),
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: isDarkMode
+                                      ? Colors.white12
+                                      : const Color(0xFF1E1E1E),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Text(
+                                  'Online',
+                                  style: TextStyle(
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+
+                          const SizedBox(height: 10),
+
+                          // Row 2: Shortest Route Summary Info (ETA, Rating, Street Route)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: isDarkMode
+                                  ? Colors.white.withValues(alpha: 0.05)
+                                  : const Color(0xFFF8F9FA),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: isDarkMode
+                                    ? Colors.white12
+                                    : const Color(0xFFEEEEEE),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceAround,
+                              children: [
+                                Row(
+                                  children: [
+                                    const Icon(Icons.alt_route_rounded,
+                                        size: 16, color: AppColors.primary),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      _routeDistanceKm != null
+                                          ? '${_routeDistanceKm!.toStringAsFixed(1)} km'
+                                          : 'Shortest Route',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: isDarkMode
+                                            ? Colors.white
+                                            : Colors.black87,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                Container(
+                                    width: 1,
+                                    height: 14,
+                                    color: isDarkMode
+                                        ? Colors.white24
+                                        : Colors.grey[300]),
+                                Row(
+                                  children: [
+                                    Icon(Icons.access_time,
+                                        size: 15,
+                                        color: isDarkMode
+                                            ? Colors.white70
+                                            : Colors.black54),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      _routeDurationMin != null
+                                          ? '$_routeDurationMin min'
+                                          : 'Calculating...',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold,
+                                        color: isDarkMode
+                                            ? Colors.white
+                                            : Colors.black87,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                Container(
+                                    width: 1,
+                                    height: 14,
+                                    color: isDarkMode
+                                        ? Colors.white24
+                                        : Colors.grey[300]),
+                                Row(
+                                  children: [
+                                    const Icon(Icons.star,
+                                        size: 14, color: Colors.amber),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      _selectedMechanic!.rating != null &&
+                                              _selectedMechanic!.rating! > 0
+                                          ? _selectedMechanic!.rating!
+                                              .toStringAsFixed(1)
+                                          : '4.7',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold,
+                                        color: isDarkMode
+                                            ? Colors.white
+                                            : Colors.black87,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+
+                          const SizedBox(height: 12),
+
+                          // Row 3: Action Buttons: [Cancel Search] & [View Profile] & [Book Now]
+                          Row(
+                            children: [
+                              // Cancel Search Button
+                              Expanded(
+                                flex: 2,
+                                child: OutlinedButton.icon(
+                                  onPressed: () {
+                                    setState(() {
+                                      _selectedMechanic = null;
+                                      _polylines.clear();
+                                      _routeDistanceKm = null;
+                                      _routeDurationMin = null;
+                                    });
+                                  },
+                                  icon: const Icon(Icons.close, size: 16),
+                                  label: const Text(
+                                    'Cancel Search',
+                                    style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600),
+                                  ),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: isDarkMode
+                                        ? Colors.white70
+                                        : Colors.black87,
+                                    side: BorderSide(
+                                      color: isDarkMode
+                                          ? Colors.white24
+                                          : Colors.grey[400]!,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(
+                                          AppRadius.buttonPill),
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 10),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+
+                              // View Profile Button
+                              Expanded(
+                                flex: 2,
+                                child: OutlinedButton(
+                                  onPressed: () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => WorkshopDetailsScreen(
+                                            workshop: _selectedMechanic),
+                                      ),
+                                    );
+                                  },
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: isDarkMode
+                                        ? Colors.white
+                                        : Colors.black87,
+                                    side: BorderSide(
+                                      color: isDarkMode
+                                          ? Colors.white38
+                                          : Colors.black45,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(
+                                          AppRadius.buttonPill),
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 10),
+                                  ),
+                                  child: const Text(
+                                    'View Profile',
+                                    style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+
+                              // Book Now Dark Button
+                              Expanded(
+                                flex: 2,
+                                child: ElevatedButton(
+                                  onPressed: () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => WorkshopDetailsScreen(
+                                            workshop: _selectedMechanic),
+                                      ),
+                                    );
+                                  },
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF1E1E1E),
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(
+                                          AppRadius.buttonPill),
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 10),
+                                  ),
+                                  child: const Text(
+                                    'Book Now',
+                                    style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else
+              // Bottom Left-to-Right Scrollable Shops Listing
+              Positioned(
+                bottom: 16,
+                left: 0,
+                right: 0,
+                child: SizedBox(
+                  height: 255,
+                  child: ListView.separated(
+                    controller: _horizontalExploreScrollController,
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    physics: const BouncingScrollPhysics(),
+                    itemCount: _nearbyMechanics.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 14),
+                    itemBuilder: (context, index) {
+                      final mechanic = _nearbyMechanics[index];
+                      final shopName = mechanic.shopName?.isNotEmpty == true
+                          ? mechanic.shopName!
+                          : (mechanic.name.isNotEmpty
+                              ? mechanic.name
+                              : 'Auto Mech shop');
+                      final locationStr = mechanic.address?.isNotEmpty == true
+                          ? mechanic.address!
+                          : 'Johar Town, Lahore';
+
+                      return _buildHorizontalExploreShopCard(
+                        context: context,
+                        isDarkMode: isDarkMode,
+                        mechanic: mechanic,
+                        shopName: shopName,
+                        location: locationStr,
+                        rating: mechanic.rating != null && mechanic.rating! > 0
+                            ? mechanic.rating!.toStringAsFixed(1)
+                            : '4.7',
+                        eta: '${(index + 1) * 5 + 15} min',
+                        distance: '${(index + 1) * 0.8} km',
+                        services: (mechanic.skills != null &&
+                                mechanic.skills!.isNotEmpty)
+                            ? mechanic.skills!.take(2).join(', ')
+                            : 'General Repair, Diagnostics',
+                        phone: mechanic.phone,
+                        coverImageUrl: mechanic.profileImage,
+                        isOnline: mechanic.isOnline,
+                      );
+                    },
+                  ),
+                ),
+              ),
+          ],
+        );
+  }
+
+  Widget _buildHorizontalExploreShopCard({
+    required BuildContext context,
+    required bool isDarkMode,
+    app_models.User? mechanic,
+    required String shopName,
+    required String location,
+    required String rating,
+    required String eta,
+    required String distance,
+    required String services,
+    String? phone,
+    String? coverImageUrl,
+    bool isOnline = true,
+  }) {
+    return Container(
+      width: 265,
+      decoration: BoxDecoration(
+        color: isDarkMode ? const Color(0xFF2C2C2E) : Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDarkMode ? 0.25 : 0.08),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: () {
+            if (mechanic != null) {
+              _selectShopMechanic(mechanic);
+            }
+          },
+          borderRadius: BorderRadius.circular(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Top Cover Banner Image
+              ClipRRect(
+                borderRadius:
+                    const BorderRadius.vertical(top: Radius.circular(20)),
+                child: Container(
+                  height: 90,
+                  width: double.infinity,
+                  color: const Color(0xFF1C2833),
+                  child: coverImageUrl != null && coverImageUrl.isNotEmpty
+                      ? Image.network(
+                          coverImageUrl,
+                          height: 90,
+                          width: double.infinity,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) =>
+                              _buildExplorePlaceholderCover(),
+                        )
+                      : _buildExplorePlaceholderCover(),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Row 1: Online Tag & Call Icon Button
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: isDarkMode
+                                ? Colors.white12
+                                : const Color(0xFF1E1E1E),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            isOnline ? 'Online' : 'Offline',
+                            style: const TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                        if (phone != null && phone.isNotEmpty)
+                          InkWell(
+                            onTap: () => _callMechanic(phone),
+                            borderRadius: BorderRadius.circular(15),
+                            child: Container(
+                              padding: const EdgeInsets.all(4),
+                              decoration: BoxDecoration(
+                                color: isDarkMode
+                                    ? Colors.white12
+                                    : const Color(0xFFF2F2F7),
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                Icons.phone,
+                                size: 13,
+                                color: isDarkMode
+                                    ? Colors.white70
+                                    : const Color(0xFF1E1E1E),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    // Row 2: Shop Name
+                    Text(
+                      shopName,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: isDarkMode ? Colors.white : const Color(0xFF1A1A1A),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    // Row 3: Location Pin + Address
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.location_on,
+                          size: 11,
+                          color: Colors.red,
+                        ),
+                        const SizedBox(width: 2),
+                        Expanded(
+                          child: Text(
+                            location,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: isDarkMode
+                                  ? Colors.white70
+                                  : const Color(0xFF666666),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                    // Row 4: Stats Row (Time & Rating)
+                    Container(
+                      padding: const EdgeInsets.symmetric(vertical: 3),
+                      decoration: BoxDecoration(
+                        border: Border(
+                          top: BorderSide(
+                            color: isDarkMode
+                                ? Colors.white12
+                                : const Color(0xFFEEEEEE),
+                            width: 0.8,
+                          ),
+                          bottom: BorderSide(
+                            color: isDarkMode
+                                ? Colors.white12
+                                : const Color(0xFFEEEEEE),
+                            width: 0.8,
+                          ),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  Icons.access_time_outlined,
+                                  size: 13,
+                                  color: isDarkMode
+                                      ? Colors.white70
+                                      : const Color(0xFF1E1E1E),
+                                ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  eta,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: isDarkMode
+                                        ? Colors.white
+                                        : const Color(0xFF1E1E1E),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Container(
+                            width: 1,
+                            height: 12,
+                            color: isDarkMode
+                                ? Colors.white12
+                                : const Color(0xFFDDDDDD),
+                          ),
+                          Expanded(
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                const Icon(
+                                  Icons.star,
+                                  size: 13,
+                                  color: Colors.amber,
+                                ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  rating,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: isDarkMode
+                                        ? Colors.white
+                                        : const Color(0xFF1E1E1E),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    // Row 5: View Profile Button
+                    SizedBox(
+                      width: double.infinity,
+                      height: 32,
+                      child: ElevatedButton(
+                        onPressed: () {
+                          if (mechanic != null) {
+                            _selectShopMechanic(mechanic);
+                          } else {
+                            _searchNearbyMechanics();
+                          }
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: isDarkMode
+                              ? const Color(0xFF3A3A3C)
+                              : const Color(0xFF1E1E1E),
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          padding: EdgeInsets.zero,
+                          shape: RoundedRectangleBorder(
+                            borderRadius:
+                                BorderRadius.circular(AppRadius.buttonPill),
+                          ),
+                        ),
+                        child: const Text(
+                          'View Profile',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
                     ),
                   ],
                 ),
               ),
-          ],
-        );
-      },
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildExplorePlaceholderCover() {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              colors: [Color(0xFF2C3E50), Color(0xFF1A252F)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+          ),
+        ),
+        const Center(
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.build_rounded, color: Colors.white70, size: 28),
+              SizedBox(width: 8),
+              Icon(Icons.car_repair_rounded, color: Colors.white70, size: 36),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
   Future<void> _searchNearbyMechanics() async {
     try {
       final location = await LocationService().getCurrentLocation();
-      if (location.latitude == null || location.longitude == null) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Unable to determine location')));
-        }
-        return;
-      }
+      final lat = location.latitude ?? AppConstants.defaultLatitude;
+      final lng = location.longitude ?? AppConstants.defaultLongitude;
 
       final mechanicsData = await ServiceRequestService().getNearbyMechanics(
-        latitude: location.latitude!,
-        longitude: location.longitude!,
+        latitude: lat,
+        longitude: lng,
         radiusKm: 30.0,
       );
 
       if (!mounted) return;
 
-      if (mechanicsData.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('No mechanics found within 30km')));
-        return;
+      List<app_models.User> mechanics =
+          mechanicsData.map((data) => data['user'] as app_models.User).toList();
+
+      if (mechanics.isEmpty) {
+        mechanics = _getFallbackDemoMechanics(lat, lng);
       }
 
       // Convert to User objects and generate map markers
-      final mechanics =
-          mechanicsData.map((data) => data['user'] as app_models.User).toList();
       final Set<Marker> markers = {};
+
+      if (_wrenchIcon == null) {
+        try {
+          _wrenchIcon = await _createWrenchMarkerIcon();
+        } catch (_) {}
+      }
 
       for (var mechanic in mechanics) {
         if (mechanic.location != null) {
@@ -533,26 +2243,26 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
               mechanic.location!['lat'] ?? mechanic.location!['latitude'];
           final lngRaw =
               mechanic.location!['lng'] ?? mechanic.location!['longitude'];
-          final lat = latRaw != null ? double.tryParse(latRaw.toString()) : null;
-          final lng = lngRaw != null ? double.tryParse(lngRaw.toString()) : null;
+          final mLat = latRaw != null ? double.tryParse(latRaw.toString()) : null;
+          final mLng = lngRaw != null ? double.tryParse(lngRaw.toString()) : null;
 
-          if (lat != null && lng != null && (lat != 0.0 || lng != 0.0)) {
+          if (mLat != null && mLng != null && (mLat != 0.0 || mLng != 0.0)) {
             markers.add(
               Marker(
                 markerId: MarkerId('mechanic_${mechanic.id}'),
-                position: LatLng(lat, lng),
-                icon: BitmapDescriptor.defaultMarkerWithHue(
-                  BitmapDescriptor.hueOrange, // Distinctive Orange marker
-                ),
+                position: LatLng(mLat, mLng),
+                icon: _wrenchIcon ??
+                    BitmapDescriptor.defaultMarkerWithHue(
+                      BitmapDescriptor.hueOrange,
+                    ),
                 infoWindow: InfoWindow(
                   title: mechanic.shopName?.isNotEmpty == true
                       ? mechanic.shopName!
                       : (mechanic.name.isNotEmpty ? mechanic.name : 'Mechanic'),
-                  snippet: mechanic.phone.isNotEmpty
-                      ? 'Phone: ${mechanic.phone}'
-                      : 'Mechanic Nearby',
+                  snippet: 'Tap to view route & details',
+                  onTap: () => _selectShopMechanic(mechanic),
                 ),
-                onTap: () => _showMechanicDetails(mechanic),
+                onTap: () => _selectShopMechanic(mechanic),
               ),
             );
           }
@@ -944,19 +2654,23 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                                       child: ElevatedButton.icon(
                                         onPressed: () {
                                           Navigator.pop(ctx);
-                                          _chatWithMechanic(m);
+                                          Navigator.of(context).push(
+                                            MaterialPageRoute(
+                                              builder: (_) => WorkshopDetailsScreen(workshop: m),
+                                            ),
+                                          );
                                         },
-                                        icon: const Icon(Icons.chat, size: 16),
-                                        label: const Text('Chat',
+                                        icon: const Icon(Icons.store_rounded, size: 16),
+                                        label: const Text('View Shop',
                                             style: TextStyle(fontSize: 12)),
                                         style: ElevatedButton.styleFrom(
-                                          backgroundColor: AppColors.primary,
+                                          backgroundColor: AppColors.primaryButton,
                                           foregroundColor: Colors.white,
                                           padding:
                                               const EdgeInsets.symmetric(vertical: 8),
                                           shape: RoundedRectangleBorder(
                                             borderRadius:
-                                                BorderRadius.circular(8),
+                                                BorderRadius.circular(AppRadius.buttonPill),
                                           ),
                                         ),
                                       ),
@@ -991,45 +2705,59 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
 
     try {
       final location = await LocationService().getCurrentLocation();
-      if (location.latitude == null || location.longitude == null) {
-        setState(() => _isLoadingMechanics = false);
-        return;
+      final lat = location.latitude ?? AppConstants.defaultLatitude;
+      final lng = location.longitude ?? AppConstants.defaultLongitude;
+      if (location.latitude != null && location.longitude != null) {
+        _userLocation = LatLng(lat, lng);
+        _isLoadingLocation = false;
       }
 
       final mechanicsData = await ServiceRequestService().getNearbyMechanics(
-        latitude: location.latitude!,
-        longitude: location.longitude!,
+        latitude: lat,
+        longitude: lng,
         radiusKm: 30.0,
       );
 
-      final mechanics =
+      List<app_models.User> mechanics =
           mechanicsData.map((data) => data['user'] as app_models.User).toList();
+
+      if (mechanics.isEmpty) {
+        mechanics = _getFallbackDemoMechanics(lat, lng);
+      }
 
       // Create markers for mechanics
       final Set<Marker> markers = {};
+
+      if (_wrenchIcon == null) {
+        try {
+          _wrenchIcon = await _createWrenchMarkerIcon();
+        } catch (_) {}
+      }
 
       for (var mechanic in mechanics) {
         if (mechanic.location != null) {
           final latRaw = mechanic.location!['lat'] ?? mechanic.location!['latitude'];
           final lngRaw = mechanic.location!['lng'] ?? mechanic.location!['longitude'];
-          final lat = latRaw != null ? double.tryParse(latRaw.toString()) : null;
-          final lng = lngRaw != null ? double.tryParse(lngRaw.toString()) : null;
+          final mLat = latRaw != null ? double.tryParse(latRaw.toString()) : null;
+          final mLng = lngRaw != null ? double.tryParse(lngRaw.toString()) : null;
 
-          if (lat != null && lng != null && (lat != 0.0 || lng != 0.0)) {
+          if (mLat != null && mLng != null && (mLat != 0.0 || mLng != 0.0)) {
             markers.add(
               Marker(
                 markerId: MarkerId('mechanic_${mechanic.id}'),
-                position: LatLng(lat, lng),
-                icon: BitmapDescriptor.defaultMarkerWithHue(
-                  BitmapDescriptor.hueOrange, // Orange marker for mechanics
-                ),
+                position: LatLng(mLat, mLng),
+                icon: _wrenchIcon ??
+                    BitmapDescriptor.defaultMarkerWithHue(
+                      BitmapDescriptor.hueOrange,
+                    ),
                 infoWindow: InfoWindow(
                   title: mechanic.shopName?.isNotEmpty == true
                       ? mechanic.shopName!
                       : (mechanic.name.isNotEmpty ? mechanic.name : 'Mechanic'),
-                  snippet: mechanic.phone.isNotEmpty ? 'Phone: ${mechanic.phone}' : 'Tap for details',
+                  snippet: 'Tap to view route & details',
+                  onTap: () => _selectShopMechanic(mechanic),
                 ),
-                onTap: () => _showMechanicDetails(mechanic),
+                onTap: () => _selectShopMechanic(mechanic),
               ),
             );
           }

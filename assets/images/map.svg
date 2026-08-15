@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 320" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="background-color: #f0f2f5; font-family: system-ui, -apple-system, sans-serif;">
+  <defs>
+    <!-- Clip path to give the map rounded edges like the screenshot -->
+    <clipPath id="mapClip">
+      <rect width="270" height="290" x="15" y="15" rx="12" />
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#mapClip)">
+    <!-- Base Map Color -->
+    <rect width="300" height="320" fill="#f3f1ec" />
+    
+    <!-- Parks / Green Areas -->
+    <path d="M -10,80 Q 80,60 120,120 T 90,240 L -10,260 Z" fill="#c4ebb0" />
+    <path d="M 120,10 L 210,-10 L 220,70 L 170,160 Q 150,150 140,110 Z" fill="#d9eed2" />
+    
+    <!-- Institutional / Tan Areas -->
+    <path d="M 85,210 Q 150,170 200,180 L 230,220 L 130,260 Z" fill="#faeed7" />
+    <path d="M 100,50 Q 160,50 200,80 L 170,140 L 90,120 Z" fill="#faeed7" />
+
+    <!-- Secondary Roads (Light Gray) -->
+    <path d="M 210,0 L 220,320 M 160,0 L 250,180 M 120,50 L 300,100 M 180,150 L 300,200 M 150,180 L 300,250 M 170,250 L 300,320 M 120,240 L 200,320 M 60,250 L 250,300 M 120,200 L 200,250 M 250,50 L 300,0" fill="none" stroke="#e8e8e8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+
+    <!-- Main Roads (White) -->
+    <path d="M 80,15 L 0,60 M -10,130 L 100,60 L 150,0 M 100,60 L 120,90 L 100,150 L 80,210 L 40,250 L 10,245 M 80,210 L 110,250 L 250,200 L 300,160 M 120,150 L 200,180 M 160,0 L 170,60 L 230,120 L 250,200" fill="none" stroke="#ffffff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M 80,15 L 0,60" fill="none" stroke="#ffffff" stroke-width="8" stroke-linecap="round"/>
+    <path d="M 60,250 L 120,260 L 250,320" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round" />
+
+    <!-- Cut-off Labels around the edges -->
+    <text x="35" y="35" font-size="10" font-weight="500" fill="#6c757d" transform="rotate(-30 35 35)">gan Road</text>
+    <text x="95" y="45" font-size="10" font-weight="500" fill="#6c757d" transform="rotate(-70 95 45)">Lower</text>
+    <text x="275" y="90" font-size="11" font-weight="bold" fill="#ff6b6b">La...</text>
+
+    <!-- Map Labels & Icons -->
+    <!-- URDU BAZAAR -->
+    <text x="165" y="45" font-size="11" font-weight="600" fill="#7d92af" text-anchor="middle" letter-spacing="0.5">URDU</text>
+    <text x="165" y="58" font-size="11" font-weight="600" fill="#7d92af" text-anchor="middle" letter-spacing="0.5">BAZAAR</text>
+
+    <!-- Government University -->
+    <circle cx="120" cy="95" r="7" fill="#b99373" />
+    <!-- Grad Cap Icon -->
+    <path d="M 116,94 L 120,92 L 124,94 L 120,96 Z M 117,95.5 L 117,97.5 L 120,99 L 123,97.5 L 123,95.5 L 120,97.5 Z" fill="#ffffff" />
+    <text x="130" y="112" font-size="9" font-weight="500" fill="#a47a59">Government</text>
+    <text x="145" y="125" font-size="9" font-weight="500" fill="#a47a59">University</text>
+
+    <!-- Punjab University -->
+    <circle cx="143" cy="207" r="7" fill="#b99373" />
+    <path d="M 139,206 L 143,204 L 147,206 L 143,208 Z M 140,207.5 L 140,209.5 L 143,211 L 146,209.5 L 146,207.5 L 143,209.5 Z" fill="#ffffff" />
+    <text x="143" y="226" font-size="10" font-weight="500" fill="#a47a59" text-anchor="middle">Punjab University</text>
+
+    <!-- Anarkali Bazar -->
+    <circle cx="218" cy="180" r="7" fill="#7194e4" />
+    <!-- Cart Icon -->
+    <path d="M 215.5,178 L 217,178 L 217.5,181 L 220,181 L 220.5,178 L 217,178 M 216.5,182.5 A 0.5,0.5 0 1,0 217.5,182.5 A 0.5,0.5 0 1,0 216.5,182.5 M 219.5,182.5 A 0.5,0.5 0 1,0 220.5,182.5 A 0.5,0.5 0 1,0 219.5,182.5" stroke="#ffffff" stroke-width="1.2" fill="none"/>
+    <text x="218" y="196" font-size="10" font-weight="500" fill="#5885f0" text-anchor="middle">Anarkali Bazar</text>
+
+    <!-- Valmiki Temple -->
+    <circle cx="214" cy="254" r="7" fill="#8d9eb5" />
+    <!-- Temple Icon -->
+    <path d="M 214,250 L 212,253 L 212,256 L 216,256 L 216,253 Z M 214,251 L 214,249 L 215,249" fill="#ffffff" stroke="#ffffff" stroke-width="1" stroke-linecap="round"/>
+    <text x="214" y="271" font-size="10" font-weight="500" fill="#7d92af" text-anchor="middle">Valmiki Temple</text>
+
+    <!-- ANARKALI -->
+    <text x="105" y="271" font-size="11" font-weight="500" fill="#7d92af" text-anchor="middle" letter-spacing="0.5">ANARKALI</text>
+
+    <!-- Mall Rd -->
+    <text x="65" y="222" font-size="10" font-weight="600" fill="#666666" transform="rotate(15 65 222)">Mall Rd</text>
+
+    <!-- Map Badge Marker 5 -->
+    <circle cx="22" cy="266" r="5" fill="#5885f0" />
+    <text x="22" y="269.5" font-size="7" font-weight="bold" fill="#ffffff" text-anchor="middle">5</text>
+
+    <!-- 
+      ROUTE LAYER
+      The thick black path showing the current journey/navigation
+    -->
+    <path d="M 103,137 C 98,165 85,195 85,215 C 85,230 95,238 120,245 C 150,253 168,260 178,252 C 188,245 192,223 205,223 L 230,234" fill="none" stroke="#000000" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" />
+
+    <!-- 
+      INTERACTIVE OVERLAYS 
+    -->
+    <!-- Start Marker: Wrench Icon Container -->
+    <g transform="translate(95, 130)">
+      <!-- Black background circle with white border -->
+      <circle cx="0" cy="0" r="18" fill="#1b1b1b" stroke="#ffffff" stroke-width="1.5" />
+      
+      <!-- Vector Wrench Icon (Rotated to match original orientation) -->
+      <g transform="translate(-10, -10) rotate(-45 10 10)">
+        <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+      </g>
+    </g>
+
+    <!-- End Marker: Black dot -->
+    <circle cx="230" cy="234" r="6.5" fill="#1b1b1b" stroke="#ffffff" stroke-width="2.5" />
+  </g>
+</svg>

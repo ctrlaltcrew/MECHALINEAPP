@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:mechaline/providers/auth_provider.dart';
@@ -7,6 +8,8 @@ import 'package:mechaline/screens/client/client_dashboard_screen.dart';
 import 'package:mechaline/screens/mechanic/mechanic_dashboard_screen.dart';
 import 'package:mechaline/utils/constants.dart';
 import 'package:mechaline/widgets/custom_text_field.dart';
+import 'package:mechaline/widgets/app_button.dart';
+import 'package:mechaline/widgets/app_logo.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -93,75 +96,52 @@ class _LoginScreenState extends State<LoginScreen> {
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Login'),
-        centerTitle: true,
-      ),
+      backgroundColor: isDarkMode ? AppColors.darkBackground : AppColors.lightBackground,
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
           child: Form(
             key: _formKey,
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Center(
-                  child: Container(
-                    width: 80,
-                    height: 80,
-                    decoration: BoxDecoration(
-                      color: AppColors.primary,
-                      borderRadius: BorderRadius.circular(16),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.1),
-                          blurRadius: 10,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
-                      child: Image.asset(
-                        'assets/icons/app_icon.png',
-                        width: 80,
-                        height: 80,
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) =>
-                            const Icon(
-                          Icons.build_rounded,
-                          size: 48,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 32),
+                const SizedBox(height: 12),
+
+                // Mechaline Logo
+                const AppLogo(size: 96),
+
+                const SizedBox(height: 20),
+
+                // Centered Headers (Figma Specs)
                 Text(
-                  'Welcome Back',
+                  'Sign in',
                   style: TextStyle(
-                    fontSize: 28,
+                    fontSize: 34,
                     fontWeight: FontWeight.bold,
-                    color: isDarkMode ? Colors.white : Colors.black,
+                    color: isDarkMode ? Colors.white : AppColors.textPrimary,
                   ),
+                  textAlign: TextAlign.center,
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
                 Text(
-                  'Sign in to continue to MechaLine',
+                  'Welcome back! sign in to continue to\nMechaline',
                   style: TextStyle(
-                    fontSize: 16,
-                    color: isDarkMode ? Colors.white70 : Colors.black54,
+                    fontSize: 14,
+                    color: isDarkMode ? Colors.white70 : AppColors.lightTextSecondary,
+                    height: 1.35,
                   ),
+                  textAlign: TextAlign.center,
                 ),
-                const SizedBox(height: 32),
+
+                const SizedBox(height: 28),
+
                 if (authProvider.error != null)
                   Container(
                     margin: const EdgeInsets.only(bottom: 16),
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: AppColors.error.withOpacity(0.1),
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: BorderRadius.circular(12),
                     ),
                     child: Row(
                       children: [
@@ -180,20 +160,25 @@ class _LoginScreenState extends State<LoginScreen> {
                       ],
                     ),
                   ),
+
+                // Email Input
                 CustomTextField(
                   controller: _emailController,
                   labelText: 'Email',
-                  hintText: 'Enter your email',
+                  hintText: 'Enter Your Gmail',
                   prefixIcon: Icons.email_outlined,
                   keyboardType: TextInputType.emailAddress,
                   validator: (v) =>
-                      v == null || v.isEmpty ? 'Enter email' : null,
+                      v == null || v.isEmpty ? 'Enter your email' : null,
                 ),
+
                 const SizedBox(height: 16),
+
+                // Password Input
                 CustomTextField(
                   controller: _passwordController,
                   labelText: 'Password',
-                  hintText: 'Enter your password',
+                  hintText: 'Enter Your Password',
                   prefixIcon: Icons.lock_outline,
                   obscureText: !_isPasswordVisible,
                   suffixIcon: IconButton(
@@ -206,45 +191,48 @@ class _LoginScreenState extends State<LoginScreen> {
                         () => _isPasswordVisible = !_isPasswordVisible),
                   ),
                   validator: (v) =>
-                      v == null || v.isEmpty ? 'Enter password' : null,
+                      v == null || v.isEmpty ? 'Enter your password' : null,
                 ),
-                const SizedBox(height: 8),
+
+                const SizedBox(height: 6),
                 Align(
                   alignment: Alignment.centerRight,
                   child: TextButton(
                     onPressed: () => _showForgotPasswordDialog(),
                     child: const Text(
-                      'Forgot Password?',
-                      style: TextStyle(color: AppColors.primary),
+                      'Forgot password?',
+                      style: TextStyle(
+                        color: AppColors.lightTextSecondary,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
                 ),
-                const SizedBox(height: 16),
-                ElevatedButton(
-                  onPressed: authProvider.isLoading ? null : _login,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    minimumSize: const Size(double.infinity, 56),
-                  ),
-                  child: authProvider.isLoading
-                      ? const CircularProgressIndicator(color: Colors.white)
-                      : const Text(
-                          'Login',
-                          style: TextStyle(fontSize: 18, color: Colors.white),
-                        ),
+
+                const SizedBox(height: 20),
+
+                // Sign In Primary CTA Pill Button
+                AppButton(
+                  label: 'Sign In',
+                  variant: AppButtonVariant.primary,
+                  isLoading: authProvider.isLoading,
+                  onPressed: _login,
                 ),
+
                 const SizedBox(height: 24),
 
-                // Divider with "OR"
+                // Divider with "or"
                 Row(
                   children: [
                     const Expanded(child: Divider()),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       child: Text(
-                        'OR',
+                        'or',
                         style: TextStyle(
-                          color: isDarkMode ? Colors.white70 : Colors.black54,
+                          color: isDarkMode ? Colors.white70 : AppColors.lightTextSecondary,
+                          fontSize: 14,
                           fontWeight: FontWeight.w500,
                         ),
                       ),
@@ -252,63 +240,73 @@ class _LoginScreenState extends State<LoginScreen> {
                     const Expanded(child: Divider()),
                   ],
                 ),
-                const SizedBox(height: 24),
 
-                // Google Sign-In Button
+                const SizedBox(height: 20),
+
+                // Google Sign-In Button (Figma Specs)
                 OutlinedButton.icon(
                   onPressed: authProvider.isLoading ? null : _signInWithGoogle,
                   style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(double.infinity, 56),
-                    side: BorderSide(
-                      color: isDarkMode ? Colors.white38 : Colors.black26,
-                    ),
+                    backgroundColor: isDarkMode ? AppColors.darkCard : Colors.white,
+                    minimumSize: const Size(double.infinity, AppSizes.buttonHeight),
+                    side: const BorderSide(color: AppColors.lightBorder),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: BorderRadius.circular(AppRadius.buttonPill),
                     ),
                   ),
-                  icon: Container(
-                    width: 24,
-                    height: 24,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Center(
-                      child: Text(
-                        'G',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.blue[700],
-                        ),
-                      ),
+                  icon: Image.network(
+                    'https://upload.wikimedia.org/wikipedia/commons/5/53/Google_%22G%22_Logo.svg',
+                    width: 22,
+                    height: 22,
+                    errorBuilder: (_, __, ___) => const Icon(
+                      Icons.g_mobiledata_rounded,
+                      color: Colors.red,
+                      size: 28,
                     ),
                   ),
                   label: Text(
                     'Continue with Google',
                     style: TextStyle(
                       fontSize: 16,
-                      color: isDarkMode ? Colors.white : Colors.black87,
+                      fontWeight: FontWeight.w600,
+                      color: isDarkMode ? Colors.white : AppColors.textPrimary,
                     ),
                   ),
                 ),
-                const SizedBox(height: 24),
 
+                const SizedBox(height: 28),
+
+                // Figma Bottom Link: "Do you have an account? Register"
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Text("Don't have an account? "),
-                    TextButton(
-                      onPressed: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const RegisterScreen(),
+                    Text(
+                      'Do you have an account? ',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: isDarkMode ? Colors.white70 : AppColors.textPrimary,
+                      ),
+                    ),
+                    GestureDetector(
+                      onTap: () {
+                        Navigator.of(context).pushReplacement(
+                          MaterialPageRoute(
+                            builder: (_) => const RegisterScreen(),
+                          ),
+                        );
+                      },
+                      child: const Text(
+                        'Register',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.primary,
                         ),
                       ),
-                      child: const Text('Register'),
                     ),
                   ],
                 ),
+                const SizedBox(height: 16),
               ],
             ),
           ),

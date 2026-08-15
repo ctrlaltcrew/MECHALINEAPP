@@ -1,13 +1,15 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/screens/auth/login_screen.dart';
 import 'package:mechaline/screens/client/client_dashboard_screen.dart';
 import 'package:mechaline/screens/mechanic/mechanic_dashboard_screen.dart';
+import 'package:mechaline/screens/mechanic/kyc_onboarding_screen.dart';
 import 'package:mechaline/utils/constants.dart';
 import 'package:mechaline/widgets/custom_text_field.dart';
+import 'package:mechaline/widgets/app_logo.dart';
 import 'package:mechaline/services/location_service.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -159,7 +161,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           );
         } else {
           Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const MechanicDashboardScreen()),
+            MaterialPageRoute(builder: (_) => const KycOnboardingScreen()),
           );
         }
       }
@@ -428,38 +430,115 @@ class _RegisterScreenState extends State<RegisterScreen> {
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Create Account'),
-        centerTitle: true,
-      ),
+      backgroundColor: isDarkMode ? AppColors.darkBackground : AppColors.lightBackground,
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24.0),
+          padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
           child: Form(
             key: _formKey,
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
+                const SizedBox(height: 12),
+
+                // Mechaline Logo
+                const AppLogo(size: 96),
+
+                const SizedBox(height: 20),
+
                 Text(
-                  'Join MechaLine',
+                  'Sign Up',
                   style: TextStyle(
-                    fontSize: 28,
+                    fontSize: 34,
                     fontWeight: FontWeight.bold,
-                    color: isDarkMode ? Colors.white : Colors.black,
+                    color: isDarkMode ? Colors.white : AppColors.textPrimary,
                   ),
+                  textAlign: TextAlign.center,
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
                 Text(
-                  'Create an account to get started',
+                  'Fill your information or continue with your social account',
                   style: TextStyle(
-                    fontSize: 16,
-                    color: isDarkMode ? Colors.white70 : Colors.black54,
+                    fontSize: 14,
+                    color: isDarkMode ? Colors.white70 : AppColors.lightTextSecondary,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 24),
+
+                // Role Toggle Pill (User vs Mechanic)
+                Container(
+                  height: 48,
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(
+                    color: isDarkMode ? AppColors.darkCard : Colors.white,
+                    borderRadius: BorderRadius.circular(AppRadius.buttonPill),
+                    border: Border.all(color: AppColors.lightBorder),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => setState(() {
+                            _userType = AppConstants.userTypeClient;
+                          }),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 200),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: _userType == AppConstants.userTypeClient
+                                  ? AppColors.primaryButton
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(AppRadius.buttonPill),
+                            ),
+                            child: Text(
+                              'User',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: _userType == AppConstants.userTypeClient
+                                    ? Colors.white
+                                    : AppColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => setState(() {
+                            _userType = AppConstants.userTypeMechanic;
+                          }),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 200),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: _userType == AppConstants.userTypeMechanic
+                                  ? AppColors.primaryButton
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(AppRadius.buttonPill),
+                            ),
+                            child: Text(
+                              'Mechanic',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: _userType == AppConstants.userTypeMechanic
+                                    ? Colors.white
+                                    : AppColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 32),
+                const SizedBox(height: 24),
 
                 if (authProvider.error != null)
                   Container(
+                    margin: const EdgeInsets.only(bottom: 16),
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: AppColors.error.withOpacity(0.1),
@@ -485,50 +564,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       ],
                     ),
                   ),
-                if (authProvider.error != null) const SizedBox(height: 16),
-
-                Text(
-                  'I am a:',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: isDarkMode ? Colors.white : Colors.black,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () => setState(() {
-                          _userType = AppConstants.userTypeClient;
-                        }),
-                        child: _buildUserTypeCard(
-                          label: 'Client',
-                          icon: Icons.person,
-                          isSelected: _userType == AppConstants.userTypeClient,
-                          isDarkMode: isDarkMode,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () => setState(() {
-                          _userType = AppConstants.userTypeMechanic;
-                        }),
-                        child: _buildUserTypeCard(
-                          label: 'Mechanic',
-                          icon: Icons.build,
-                          isSelected:
-                              _userType == AppConstants.userTypeMechanic,
-                          isDarkMode: isDarkMode,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
 
                 // Name, Email, Phone, Password fields
                 CustomTextField(
@@ -627,7 +662,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
-                      color: isDarkMode ? Colors.white : Colors.black,
+                      color: isDarkMode ? Colors.white : AppColors.textPrimary,
                     ),
                   ),
                   const SizedBox(height: 16),
@@ -672,7 +707,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     validator: (v) {
                       if (v == null || v.isEmpty)
                         return 'Please enter your CNIC number';
-                      // Remove hyphens for validation
                       final cnic = v.replaceAll('-', '');
                       if (cnic.length != 13) return 'CNIC must be 13 digits';
                       if (int.tryParse(cnic) == null)
@@ -694,7 +728,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w500,
-                      color: isDarkMode ? Colors.white : Colors.black87,
+                      color: isDarkMode ? Colors.white : AppColors.textPrimary,
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -715,12 +749,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             }
                           });
                         },
-                        selectedColor: AppColors.primary,
+                        selectedColor: AppColors.primaryButton,
                         checkmarkColor: Colors.white,
                         labelStyle: TextStyle(
                           color: isSelected
                               ? Colors.white
-                              : (isDarkMode ? Colors.white : Colors.black87),
+                              : (isDarkMode ? Colors.white : AppColors.textPrimary),
                         ),
                       );
                     }).toList(),
@@ -742,7 +776,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             _agreeToTerms = value ?? false;
                           });
                         },
-                        activeColor: AppColors.primary,
+                        activeColor: AppColors.primaryButton,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(4),
                         ),
@@ -754,16 +788,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         TextSpan(
                           text: 'I agree to the ',
                           style: TextStyle(
-                            color: isDarkMode ? Colors.white70 : Colors.black54,
+                            color: isDarkMode ? Colors.white70 : AppColors.lightTextSecondary,
                           ),
-                          children: [
+                          children: const [
                             TextSpan(
                               text: 'Terms and Conditions',
                               style: TextStyle(
                                 color: AppColors.primary,
                                 fontWeight: FontWeight.w600,
                               ),
-                              // Add gesture recognizer here if needed
                             ),
                           ],
                         ),
@@ -771,120 +804,45 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 32),
+                const SizedBox(height: 24),
 
                 // Register button
                 ElevatedButton(
                   onPressed: authProvider.isLoading ? null : _register,
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
+                    backgroundColor: AppColors.primaryButton,
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    minimumSize: const Size(double.infinity, 56),
+                    minimumSize: const Size(double.infinity, AppSizes.buttonHeight),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(AppRadius.buttonPill),
                     ),
-                    disabledBackgroundColor: AppColors.lightBackground,
+                    textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
                   ),
                   child: authProvider.isLoading
-                      ? const SizedBox(
-                          width: 24,
-                          height: 24,
-                          child: CircularProgressIndicator(
-                            color: Colors.white,
-                            strokeWidth: 2,
-                          ),
-                        )
-                      : const Text(
-                          'Create Account',
-                          style: TextStyle(fontSize: 18),
-                        ),
+                      ? const CircularProgressIndicator(color: Colors.white)
+                      : const Text('Sign Up'),
                 ),
                 const SizedBox(height: 24),
 
-                // Divider with "OR"
-                Row(
-                  children: [
-                    const Expanded(child: Divider()),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Text(
-                        'OR',
-                        style: TextStyle(
-                          color: isDarkMode ? Colors.white70 : Colors.black54,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                    const Expanded(child: Divider()),
-                  ],
-                ),
-                const SizedBox(height: 24),
-
-                // Google Sign-In Button
-                OutlinedButton.icon(
-                  onPressed: authProvider.isLoading ? null : _signInWithGoogle,
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(double.infinity, 56),
-                    side: BorderSide(
-                      color: isDarkMode ? Colors.white38 : Colors.black26,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                  ),
-                  icon: Container(
-                    width: 24,
-                    height: 24,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Center(
-                      child: Text(
-                        'G',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.blue[700],
-                        ),
-                      ),
-                    ),
-                  ),
-                  label: Text(
-                    'Continue with Google',
-                    style: TextStyle(
-                      fontSize: 16,
-                      color: isDarkMode ? Colors.white : Colors.black87,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 24),
-
-                // Login link
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Text(
                       'Already have an account? ',
                       style: TextStyle(
-                        color: isDarkMode ? Colors.white70 : Colors.black54,
+                        color: isDarkMode ? Colors.white70 : AppColors.lightTextSecondary,
                       ),
                     ),
                     TextButton(
-                      onPressed: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const LoginScreen(),
-                          ),
-                        );
-                      },
-                      child: Text(
-                        'Login',
-                        style: TextStyle(
-                          color: AppColors.primary,
-                          fontWeight: FontWeight.w600,
+                      onPressed: () => Navigator.pushReplacement(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const LoginScreen(),
                         ),
+                      ),
+                      child: const Text(
+                        'Sign In',
+                        style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.primary),
                       ),
                     ),
                   ],
