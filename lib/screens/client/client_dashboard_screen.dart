@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 import 'dart:convert';
 import 'dart:math' as math;
@@ -68,9 +69,11 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
   double? _routeDistanceKm;
   int? _routeDurationMin;
   final ScrollController _horizontalExploreScrollController = ScrollController();
+  Timer? _mechanicsRefreshTimer;
 
   @override
   void dispose() {
+    _mechanicsRefreshTimer?.cancel();
     _horizontalExploreScrollController.dispose();
     super.dispose();
   }
@@ -108,8 +111,10 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
             activeRequests.isNotEmpty ? activeRequests.first : null;
       });
 
-      // Load mechanics on map
+      // Load mechanics on map, then keep positions/online status fresh
       _loadNearbyMechanics();
+      _mechanicsRefreshTimer ??= Timer.periodic(
+          const Duration(seconds: 30), (_) => _loadNearbyMechanics());
 
       // Check for mandatory profile fields
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -2701,7 +2706,9 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
 
   // Load nearby mechanics and show on map
   Future<void> _loadNearbyMechanics() async {
-    setState(() => _isLoadingMechanics = true);
+    if (!mounted) return;
+    // Only show the spinner on first load, not on background refreshes
+    if (_nearbyMechanics.isEmpty) setState(() => _isLoadingMechanics = true);
 
     try {
       final location = await LocationService().getCurrentLocation();
@@ -2764,6 +2771,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
         }
       }
 
+      if (!mounted) return;
       setState(() {
         _nearbyMechanics = mechanics;
         _markers = markers;
@@ -2771,7 +2779,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
       });
     } catch (e) {
       debugPrint('Error loading mechanics: $e');
-      setState(() => _isLoadingMechanics = false);
+      if (mounted) setState(() => _isLoadingMechanics = false);
     }
   }
 

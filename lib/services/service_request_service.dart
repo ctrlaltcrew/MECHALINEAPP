@@ -398,6 +398,9 @@ class ServiceRequestService {
           if (currentMechanicId == null || targetMechanicId != currentMechanicId) {
             continue; // Skip this request for other mechanics
           }
+          // Direct request to me: show it regardless of distance
+          requests.add(ServiceRequest.fromMap(data, doc.id));
+          continue;
         }
 
         // Get request location
@@ -538,6 +541,13 @@ class ServiceRequestService {
           debugPrint(
               'getNearbyMechanics: Review fetch failed for ${doc.id}: $e');
         }
+
+        // is_online is never cleared if the app is killed, so treat a
+        // mechanic with no heartbeat in 10 min as offline.
+        final lastSeen = data['last_seen'];
+        data['is_online'] = data['is_online'] == true &&
+            lastSeen is Timestamp &&
+            DateTime.now().difference(lastSeen.toDate()).inMinutes < 10;
 
         // Ensure location map is available in standard format
         data['location'] = {

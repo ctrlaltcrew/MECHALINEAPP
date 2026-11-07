@@ -169,6 +169,7 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
             'updated_at': FieldValue.serverTimestamp(),
           },
         'is_available': _isAvailable,
+        'is_online': _isAvailable,
         'skills': _selectedSkills,
         'offers_cargo': _offersCargo,
         'user_type': 'mechanic',
@@ -489,39 +490,13 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
           _buildMenuItem(
             context,
             'Account Approval Status',
-            subtitle: (authProvider.userProfile?['approval_status'] == 'pending')
-                ? 'Pending Admin Verification'
-                : 'Approved (Active)',
+            subtitle: (authProvider.userProfile?['approval_status'] == 'approved')
+                ? '✅ Approved — You can accept jobs'
+                : '⏳ Pending Admin Review',
             icon: Icons.verified_user_outlined,
-            iconColor: (authProvider.userProfile?['approval_status'] == 'pending')
-                ? AppColors.warning
-                : AppColors.success,
-            trailing: PopupMenuButton<String>(
-              icon: const Icon(Icons.arrow_drop_down),
-              onSelected: (String status) async {
-                await authProvider.updateProfile({'approval_status': status});
-                await authProvider.refreshUserProfile();
-                if (mounted) {
-                  setState(() {});
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Approval status updated to $status'),
-                      backgroundColor: AppColors.primary,
-                    ),
-                  );
-                }
-              },
-              itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
-                const PopupMenuItem<String>(
-                  value: 'approved',
-                  child: Text('Approved (Active)'),
-                ),
-                const PopupMenuItem<String>(
-                  value: 'pending',
-                  child: Text('Pending (Restricted)'),
-                ),
-              ],
-            ),
+            iconColor: (authProvider.userProfile?['approval_status'] == 'approved')
+                ? AppColors.success
+                : AppColors.warning,
             isDarkMode: isDarkMode,
           ),
           _buildMenuItem(

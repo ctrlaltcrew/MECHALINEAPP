@@ -2,11 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:image_picker/image_picker.dart';
+import 'dart:io';
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/screens/auth/login_screen.dart';
 import 'package:mechaline/screens/client/client_dashboard_screen.dart';
 import 'package:mechaline/screens/mechanic/mechanic_dashboard_screen.dart';
-import 'package:mechaline/screens/mechanic/kyc_onboarding_screen.dart';
 import 'package:mechaline/utils/constants.dart';
 import 'package:mechaline/widgets/custom_text_field.dart';
 import 'package:mechaline/widgets/app_logo.dart';
@@ -40,6 +41,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _agreeToTerms = false;
   List<String> _selectedSkills = [];
 
+  // CNIC photo uploads
+  File? _cnicFrontImage;
+  File? _cnicBackImage;
+  final ImagePicker _imagePicker = ImagePicker();
+
   final List<String> _availableSkills = [
     'Engine Repair',
     'Brake System',
@@ -66,6 +72,22 @@ class _RegisterScreenState extends State<RegisterScreen> {
     _addressController.dispose();
     _cnicController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickCnicImage({required bool isFront}) async {
+    final picked = await _imagePicker.pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 80,
+    );
+    if (picked != null) {
+      setState(() {
+        if (isFront) {
+          _cnicFrontImage = File(picked.path);
+        } else {
+          _cnicBackImage = File(picked.path);
+        }
+      });
+    }
   }
 
   Future<void> _register() async {
@@ -99,6 +121,24 @@ class _RegisterScreenState extends State<RegisterScreen> {
           );
           return;
         }
+        if (_cnicFrontImage == null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Please upload your CNIC front photo'),
+              backgroundColor: AppColors.error,
+            ),
+          );
+          return;
+        }
+        if (_cnicBackImage == null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Please upload your CNIC back photo'),
+              backgroundColor: AppColors.error,
+            ),
+          );
+          return;
+        }
       }
 
       if (!_agreeToTerms) {
@@ -113,6 +153,29 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
       final authProvider = Provider.of<AuthProvider>(context, listen: false);
 
+      // Fetch location BEFORE creating account (with proper permission init)
+      Map<String, dynamic>? locationMap;
+      if (_userType == AppConstants.userTypeMechanic) {
+        try {
+          final locationService = LocationService();
+          // initializeLocation handles permissions first
+          final locData = await locationService.initializeLocation();
+          if (locData != null &&
+              locData.latitude != null &&
+              locData.longitude != null) {
+            locationMap = {
+              'lat': locData.latitude!,
+              'lng': locData.longitude!,
+              'latitude': locData.latitude!,
+              'longitude': locData.longitude!,
+              'updated_at': FieldValue.serverTimestamp(),
+            };
+          }
+        } catch (e) {
+          debugPrint('Location fetch at registration failed: $e');
+        }
+      }
+
       final success = await authProvider.register(
         name: _nameController.text.trim(),
         email: _emailController.text.trim(),
@@ -122,24 +185,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
       );
 
       if (success && mounted) {
-        // If mechanic, update additional profile fields
+        // If mechanic, save additional profile fields.
+        // approval_status is 'pending' — admin must approve.
         if (_userType == AppConstants.userTypeMechanic) {
-          Map<String, dynamic>? locationMap;
-          try {
-            final locData = await LocationService().getCurrentLocation();
-            if (locData.latitude != null && locData.longitude != null) {
-              locationMap = {
-                'lat': locData.latitude!,
-                'lng': locData.longitude!,
-                'latitude': locData.latitude!,
-                'longitude': locData.longitude!,
-                'updated_at': FieldValue.serverTimestamp(),
-              };
-            }
-          } catch (e) {
-            debugPrint('Location fetch at registration failed: $e');
-          }
-
           await authProvider.updateProfile({
             'shop_name': _shopNameController.text.trim(),
             'experience_years':
@@ -149,8 +197,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
             if (_cnicController.text.trim().isNotEmpty)
               'cnic': _cnicController.text.trim(),
             'skills': _selectedSkills,
-            'is_available': true,
-            'approval_status': 'approved',
+            'is_available': false, // not available until approved
+            'approval_status': 'pending', // ← always start as pending
+            'kyc_completed': true,
             if (locationMap != null) 'location': locationMap,
           });
         }
@@ -160,8 +209,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
             MaterialPageRoute(builder: (_) => const ClientDashboardScreen()),
           );
         } else {
+          // Mechanic goes directly to dashboard which shows the pending review UI
           Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const KycOnboardingScreen()),
+            MaterialPageRoute(builder: (_) => const MechanicDashboardScreen()),
           );
         }
       }
@@ -200,7 +250,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         );
 
         if (_userType == AppConstants.userTypeMechanic) {
-          await authProvider.updateProfile({'approval_status': 'approved'});
+          await authProvider.updateProfile({'approval_status': 'pending'});
         }
 
         if (!mounted) return;
@@ -347,7 +397,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 );
 
                 if (_userType == AppConstants.userTypeMechanic) {
-                  await authProvider.updateProfile({'approval_status': 'approved'});
+                  await authProvider.updateProfile({'approval_status': 'pending'});
                 }
 
                 if (!mounted) return;
@@ -376,6 +426,85 @@ class _RegisterScreenState extends State<RegisterScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildCnicUploadCard({
+    required String label,
+    required File? image,
+    required bool isFront,
+    required bool isDarkMode,
+  }) {
+    return GestureDetector(
+      onTap: () => _pickCnicImage(isFront: isFront),
+      child: Container(
+        height: 110,
+        decoration: BoxDecoration(
+          color: isDarkMode ? AppColors.darkCard : AppColors.lightCard,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: image != null
+                ? AppColors.primary
+                : (isDarkMode ? AppColors.darkBorder : AppColors.lightBorder),
+            width: image != null ? 2 : 1,
+          ),
+        ),
+        child: image != null
+            ? ClipRRect(
+                borderRadius: BorderRadius.circular(11),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Image.file(image, fit: BoxFit.cover),
+                    Positioned(
+                      bottom: 0,
+                      left: 0,
+                      right: 0,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        color: Colors.black54,
+                        child: Text(
+                          label,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            : Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    Icons.add_photo_alternate_outlined,
+                    size: 28,
+                    color: isDarkMode ? Colors.white54 : Colors.black38,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: isDarkMode ? Colors.white70 : AppColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Tap to upload',
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: isDarkMode ? Colors.white38 : Colors.black38,
+                    ),
+                  ),
+                ],
+              ),
       ),
     );
   }
@@ -721,6 +850,47 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     hintText: 'Enter your shop address',
                     prefixIcon: Icons.location_on_outlined,
                     maxLines: 2,
+                  ),
+                  const SizedBox(height: 20),
+
+                  // CNIC Photo Upload Section
+                  Text(
+                    'CNIC Photos *',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: isDarkMode ? Colors.white : AppColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Upload clear photos of your CNIC front and back',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: isDarkMode ? Colors.white54 : AppColors.lightTextSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _buildCnicUploadCard(
+                          label: 'Front Side',
+                          image: _cnicFrontImage,
+                          isFront: true,
+                          isDarkMode: isDarkMode,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _buildCnicUploadCard(
+                          label: 'Back Side',
+                          image: _cnicBackImage,
+                          isFront: false,
+                          isDarkMode: isDarkMode,
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 16),
                   Text(

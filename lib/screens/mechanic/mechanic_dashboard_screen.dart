@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
@@ -6,7 +7,6 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/providers/theme_provider.dart';
 import 'package:mechaline/services/service_request_service.dart';
-import 'package:mechaline/services/location_service.dart';
 import 'package:mechaline/services/notification_service.dart';
 import 'package:mechaline/models/service_request.dart';
 
@@ -30,15 +30,28 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
   int _currentIndex = 0;
 
   final ServiceRequestService _serviceRequestService = ServiceRequestService();
-  final LocationService _locationService = LocationService();
   List<ServiceRequest> _activeRequests = [];
   ServiceRequest? _currentRequest;
   bool _isLoading = true;
+  StreamSubscription? _pendingJobsSub;
+  Timer? _heartbeat;
 
   @override
   void initState() {
     super.initState();
     _loadActiveRequests();
+    _sendHeartbeat();
+    _heartbeat = Timer.periodic(
+        const Duration(minutes: 2), (_) => _sendHeartbeat());
+    // Reload the job list whenever a pending request is added/changed
+    _pendingJobsSub = FirebaseFirestore.instance
+        .collection('serviceRequests')
+        .where('status', isEqualTo: 'pending')
+        .snapshots()
+        .skip(1)
+        .listen((_) {
+      if (mounted) _loadActiveRequests();
+    });
     // Start listening for nearby job notifications
     NotificationService().startListeningForNearbyJobs();
 
@@ -46,6 +59,27 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkProfileRequirements();
     });
+  }
+
+  @override
+  void dispose() {
+    _pendingJobsSub?.cancel();
+    _heartbeat?.cancel();
+    super.dispose();
+  }
+
+  // Marks the mechanic online while the app is open. Customers treat a
+  // last_seen older than 10 min as offline (app closed/killed).
+  void _sendHeartbeat() {
+    final uid = Provider.of<AuthProvider>(context, listen: false).firebaseUser?.uid;
+    if (uid == null) return;
+    final profile =
+        Provider.of<AuthProvider>(context, listen: false).userProfile;
+    FirebaseFirestore.instance.collection('users').doc(uid).set({
+      'is_online': profile?['is_available'] != false,
+      'last_seen': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true)).catchError(
+        (e) => debugPrint('Heartbeat failed: $e'));
   }
 
   Future<void> _loadActiveRequests() async {
@@ -64,15 +98,19 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
         return;
       }
 
-      // Sync location to Firestore so mechanic is discoverable nearby
-      final position = await _locationService.getCurrentLocation();
-      final latitude = position.latitude ?? 0.0;
-      final longitude = position.longitude ?? 0.0;
-
-      if (latitude != 0.0 && longitude != 0.0) {
-        _locationService.updateUserLocation(
-            latitude: latitude, longitude: longitude);
-      }
+      // Jobs are matched against the shop location set in the profile,
+      // not the mechanic's GPS. No shop location → only direct requests show.
+      final uid = Provider.of<AuthProvider>(context, listen: false).firebaseUser?.uid;
+      final userDoc = uid == null
+          ? null
+          : await FirebaseFirestore.instance.collection('users').doc(uid).get();
+      final shop = userDoc?.data()?['location'];
+      final latitude = shop is Map
+          ? double.tryParse('${shop['lat'] ?? shop['latitude']}') ?? 0.0
+          : 0.0;
+      final longitude = shop is Map
+          ? double.tryParse('${shop['lng'] ?? shop['longitude']}') ?? 0.0
+          : 0.0;
 
       final requests = await _serviceRequestService.getNearbyServiceRequests(
         latitude: latitude,

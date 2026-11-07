@@ -56,7 +56,7 @@ class User {
     this.offersCargo,
     this.totalSpent,
     this.totalEarnings,
-    this.approvalStatus = 'approved',
+    this.approvalStatus = 'pending',
   })  : createdAt = createdAt ?? DateTime.now(),
         updatedAt = updatedAt ?? DateTime.now();
 
@@ -117,7 +117,7 @@ class User {
       totalEarnings: data['total_earnings'] != null
           ? double.tryParse(data['total_earnings'].toString())
           : null,
-      approvalStatus: data['approval_status'] ?? 'approved',
+      approvalStatus: data['approval_status'] ?? 'pending',
     );
   }
 

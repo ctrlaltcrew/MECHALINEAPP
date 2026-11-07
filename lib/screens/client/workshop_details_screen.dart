@@ -133,6 +133,41 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
     }
   }
 
+  Future<void> _handleDirections() async {
+    final loc = widget.workshop?.location;
+    final latRaw = loc?['lat'] ?? loc?['latitude'];
+    final lngRaw = loc?['lng'] ?? loc?['longitude'];
+    final lat = latRaw != null ? double.tryParse(latRaw.toString()) : null;
+    final lng = lngRaw != null ? double.tryParse(lngRaw.toString()) : null;
+
+    if (lat != null && lng != null) {
+      final url = Uri.parse(
+        'https://www.google.com/maps/dir/?api=1&destination=$lat,$lng',
+      );
+      if (await canLaunchUrl(url)) {
+        await launchUrl(url, mode: LaunchMode.externalApplication);
+        return;
+      }
+    }
+
+    final addr = widget.workshop?.address;
+    if (addr != null && addr.isNotEmpty) {
+      final query = Uri.encodeComponent(addr);
+      final url =
+          Uri.parse('https://www.google.com/maps/search/?api=1&query=$query');
+      if (await canLaunchUrl(url)) {
+        await launchUrl(url, mode: LaunchMode.externalApplication);
+        return;
+      }
+    }
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Workshop location is not available')),
+      );
+    }
+  }
+
   void _navigateToBooking() {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -217,21 +252,29 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
                                   ),
                                 ),
                                 const SizedBox(height: 4),
-                                Row(
-                                  children: [
-                                    const Icon(Icons.location_on,
-                                        size: 14, color: Colors.redAccent),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      shopAddress,
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        color: isDarkMode
-                                            ? Colors.white70
-                                            : Colors.grey[700],
+                                InkWell(
+                                  onTap: _handleDirections,
+                                  borderRadius: BorderRadius.circular(4),
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.location_on,
+                                          size: 14, color: Colors.redAccent),
+                                      const SizedBox(width: 4),
+                                      Expanded(
+                                        child: Text(
+                                          shopAddress,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            color: isDarkMode
+                                                ? Colors.white70
+                                                : Colors.grey[700],
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ],
                             ),
@@ -267,7 +310,24 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
                               ),
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 6),
+
+                          // Directions Navigation Circle Button
+                          InkWell(
+                            onTap: _handleDirections,
+                            borderRadius: BorderRadius.circular(20),
+                            child: Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: AppColors.primary.withValues(alpha: 0.1),
+                                border: Border.all(color: AppColors.primary),
+                              ),
+                              child: const Icon(Icons.navigation_rounded,
+                                  size: 18, color: AppColors.primary),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
 
                           // Phone Call Circle Button
                           InkWell(

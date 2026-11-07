@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'dart:math' as math;
 import 'package:mechaline/models/service_request.dart';
 import 'package:mechaline/models/fare.dart';
 import 'package:mechaline/screens/client/client_chat_screen.dart';
@@ -22,6 +24,58 @@ class ClientActiveRequestScreen extends StatefulWidget {
 
 class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
   GoogleMapController? _mapController;
+
+  Future<void> _openMaps(double latitude, double longitude) async {
+    final googleMapsUrl = Uri.parse(
+      'https://www.google.com/maps/dir/?api=1&destination=$latitude,$longitude',
+    );
+    try {
+      if (await canLaunchUrl(googleMapsUrl)) {
+        await launchUrl(googleMapsUrl, mode: LaunchMode.externalApplication);
+      } else {
+        final geoUrl =
+            Uri.parse('geo:$latitude,$longitude?q=$latitude,$longitude');
+        if (await canLaunchUrl(geoUrl)) {
+          await launchUrl(geoUrl);
+        } else {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Could not open map application')),
+            );
+          }
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error launching navigation: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _openMapsWithAddress(String address) async {
+    final encoded = Uri.encodeComponent(address);
+    final url =
+        Uri.parse('https://www.google.com/maps/search/?api=1&query=$encoded');
+    try {
+      if (await canLaunchUrl(url)) {
+        await launchUrl(url, mode: LaunchMode.externalApplication);
+      } else {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Could not open map application')),
+          );
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error launching navigation: $e')),
+        );
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -148,35 +202,203 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
   }
 
   Widget _buildRequestView(ServiceRequest request, bool isDarkMode) {
+    return StreamBuilder<QuerySnapshot>(
+      stream: FirebaseFirestore.instance
+          .collection('fares')
+          .where('service_request_id', isEqualTo: request.id)
+          .limit(1)
+          .snapshots(),
+      builder: (context, fareSnap) {
+        Fare? fare;
+        if (fareSnap.hasData && fareSnap.data!.docs.isNotEmpty) {
+          fare = Fare.fromMap(
+            fareSnap.data!.docs.first.data() as Map<String, dynamic>,
+            fareSnap.data!.docs.first.id,
+          );
+        }
+
+        final mechanicId =
+            request.mechanicId ?? fare?.mechanicId ?? request.targetMechanicId;
+        final bool isFareConfirmed =
+            (fare != null && fare.isBothConfirmed) ||
+                request.status == 'in_progress';
+
+        if (mechanicId != null && mechanicId.isNotEmpty) {
+          return StreamBuilder<DocumentSnapshot>(
+            stream: FirebaseFirestore.instance
+                .collection('users')
+                .doc(mechanicId)
+                .snapshots(),
+            builder: (context, mechSnap) {
+              final mData =
+                  mechSnap.data?.data() as Map<String, dynamic>?;
+              return _buildRequestScaffold(
+                request: request,
+                fare: fare,
+                isDarkMode: isDarkMode,
+                isFareConfirmed: isFareConfirmed,
+                mechanicData: mData,
+              );
+            },
+          );
+        }
+
+        return _buildRequestScaffold(
+          request: request,
+          fare: fare,
+          isDarkMode: isDarkMode,
+          isFareConfirmed: isFareConfirmed,
+          mechanicData: null,
+        );
+      },
+    );
+  }
+
+  Widget _buildRequestScaffold({
+    required ServiceRequest request,
+    required Fare? fare,
+    required bool isDarkMode,
+    required bool isFareConfirmed,
+    required Map<String, dynamic>? mechanicData,
+  }) {
+    String mechanicName = 'Mechanic';
+    String shopName = 'Mechanic Workshop';
+    String shopAddress = '';
+    double? shopLat;
+    double? shopLng;
+
+    if (mechanicData != null) {
+      mechanicName =
+          mechanicData['name'] ?? mechanicData['shop_name'] ?? 'Mechanic';
+      shopName = (mechanicData['shop_name'] != null &&
+              mechanicData['shop_name'].toString().isNotEmpty)
+          ? mechanicData['shop_name'].toString()
+          : mechanicName;
+      shopAddress = mechanicData['address']?.toString() ?? '';
+      final loc = mechanicData['location'] as Map<String, dynamic>?;
+      final latVal =
+          mechanicData['latitude'] ?? loc?['lat'] ?? loc?['latitude'];
+      final lngVal =
+          mechanicData['longitude'] ?? loc?['lng'] ?? loc?['longitude'];
+      if (latVal != null) shopLat = double.tryParse(latVal.toString());
+      if (lngVal != null) shopLng = double.tryParse(lngVal.toString());
+    }
+
+    final markers = <Marker>{
+      Marker(
+        markerId: const MarkerId('request_location'),
+        position: LatLng(request.latitude, request.longitude),
+        infoWindow: InfoWindow(
+          title: 'Your Breakdown Location',
+          snippet: request.address,
+        ),
+      ),
+    };
+
+    if (shopLat != null && shopLng != null) {
+      markers.add(
+        Marker(
+          markerId: const MarkerId('workshop_location'),
+          position: LatLng(shopLat, shopLng),
+          icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueAzure),
+          infoWindow: InfoWindow(
+            title: shopName,
+            snippet: shopAddress.isNotEmpty ? shopAddress : 'Workshop Location',
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(title: const Text("Active Request")),
       body: SingleChildScrollView(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Map view
+            // Map view with shop pin & floating Directions button
             Container(
               height: 200,
               width: double.infinity,
               margin: const EdgeInsets.all(16),
-              child: GoogleMap(
-                initialCameraPosition: CameraPosition(
-                  target: LatLng(request.latitude, request.longitude),
-                  zoom: 15,
-                ),
-                markers: {
-                  Marker(
-                    markerId: const MarkerId('request_location'),
-                    position: LatLng(request.latitude, request.longitude),
-                    infoWindow: InfoWindow(title: request.address),
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: isDarkMode ? 0.3 : 0.08),
+                    blurRadius: 10,
+                    offset: const Offset(0, 4),
                   ),
-                },
-                onMapCreated: (controller) {
-                  _mapController = controller;
-                  if (isDarkMode) {
-                    controller.setMapStyle(_darkMapStyle);
-                  }
-                },
+                ],
+              ),
+              child: Stack(
+                children: [
+                  GoogleMap(
+                    initialCameraPosition: CameraPosition(
+                      target: LatLng(request.latitude, request.longitude),
+                      zoom: 14,
+                    ),
+                    markers: markers,
+                    zoomControlsEnabled: false,
+                    myLocationButtonEnabled: false,
+                    onMapCreated: (controller) {
+                      _mapController = controller;
+                      if (isDarkMode) {
+                        controller.setMapStyle(_darkMapStyle);
+                      }
+                      if (shopLat != null && shopLng != null) {
+                        final minLat = math.min(request.latitude, shopLat);
+                        final maxLat = math.max(request.latitude, shopLat);
+                        final minLng = math.min(request.longitude, shopLng);
+                        final maxLng = math.max(request.longitude, shopLng);
+                        controller.animateCamera(
+                          CameraUpdate.newLatLngBounds(
+                            LatLngBounds(
+                              southwest: LatLng(minLat, minLng),
+                              northeast: LatLng(maxLat, maxLng),
+                            ),
+                            45,
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                  if (isFareConfirmed &&
+                      (shopLat != null || shopAddress.isNotEmpty))
+                    Positioned(
+                      bottom: 12,
+                      right: 12,
+                      child: ElevatedButton.icon(
+                        icon: const Icon(Icons.navigation_rounded,
+                            color: Colors.white, size: 16),
+                        label: const Text(
+                          'Get Directions',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                          ),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 8),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          elevation: 4,
+                        ),
+                        onPressed: () {
+                          if (shopLat != null && shopLng != null) {
+                            _openMaps(shopLat, shopLng);
+                          } else {
+                            _openMapsWithAddress(shopAddress);
+                          }
+                        },
+                      ),
+                    ),
+                ],
               ),
             ),
 
@@ -258,8 +480,17 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
                       ],
                       const SizedBox(height: 16),
 
-                      // Fare section with better visibility
-                      _buildFareSection(request),
+                      // Fare section with workshop details & directions button
+                      _buildFareSection(
+                        request: request,
+                        fare: fare,
+                        mechanicName: mechanicName,
+                        shopName: shopName,
+                        shopAddress: shopAddress,
+                        shopLat: shopLat,
+                        shopLng: shopLng,
+                        isFareConfirmed: isFareConfirmed,
+                      ),
                       const SizedBox(height: 16),
 
                       // Show Rate Mechanic button if completed and not reviewed
@@ -286,7 +517,6 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
                                     ),
                                   );
                                   if (reviewed == true) {
-                                    // Refresh the request data
                                     setState(() {});
                                   }
                                 },
@@ -313,15 +543,90 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
                           ],
                         ),
 
-                      ElevatedButton.icon(
-                        icon: const Icon(Icons.chat),
-                        label: const Text("Chat with Mechanic"),
-                        onPressed: () {
-                          Navigator.of(context).push(MaterialPageRoute(
-                            builder: (_) =>
-                                ClientChatScreen(serviceRequest: request),
-                          ));
-                        },
+                      // Action buttons: Get Directions (if fare confirmed) + Chat
+                      Row(
+                        children: [
+                          if (isFareConfirmed &&
+                              (shopLat != null || shopAddress.isNotEmpty)) ...[
+                            Expanded(
+                              child: ElevatedButton.icon(
+                                icon: const Icon(Icons.navigation_rounded,
+                                    size: 18, color: Colors.white),
+                                label: const Text(
+                                  "Get Directions",
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppColors.primary,
+                                  foregroundColor: Colors.white,
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 12),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                ),
+                                onPressed: () {
+                                  if (shopLat != null && shopLng != null) {
+                                    _openMaps(shopLat, shopLng);
+                                  } else {
+                                    _openMapsWithAddress(shopAddress);
+                                  }
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                          ],
+                          Expanded(
+                            child: isFareConfirmed &&
+                                    (shopLat != null || shopAddress.isNotEmpty)
+                                ? OutlinedButton.icon(
+                                    icon: const Icon(Icons.chat, size: 18),
+                                    label: const Text(
+                                      "Chat with Mechanic",
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(
+                                          vertical: 12),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                    ),
+                                    onPressed: () {
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                          builder: (_) => ClientChatScreen(
+                                              serviceRequest: request),
+                                        ),
+                                      );
+                                    },
+                                  )
+                                : ElevatedButton.icon(
+                                    icon: const Icon(Icons.chat),
+                                    label: const Text("Chat with Mechanic"),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: AppColors.primary,
+                                      foregroundColor: Colors.white,
+                                      padding: const EdgeInsets.symmetric(
+                                          vertical: 12),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                    ),
+                                    onPressed: () {
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                          builder: (_) => ClientChatScreen(
+                                              serviceRequest: request),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -334,282 +639,353 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
     );
   }
 
-  Widget _buildFareSection(ServiceRequest request) {
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('fares')
-          .where('service_request_id', isEqualTo: request.id)
-          .limit(1)
-          .snapshots(),
-      builder: (context, snapshot) {
-        // Debug: Print snapshot status
-        debugPrint(
-            'Fare StreamBuilder - hasData: ${snapshot.hasData}, docs: ${snapshot.data?.docs.length ?? 0}');
-
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return Container(
-            padding: const EdgeInsets.all(16),
-            child: const Center(
-              child: CircularProgressIndicator(),
-            ),
-          );
-        }
-
-        if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-          return Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.grey[100],
-              border: Border.all(color: Colors.grey[300]!, width: 1),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Column(
+  Widget _buildFareSection({
+    required ServiceRequest request,
+    required Fare? fare,
+    required String mechanicName,
+    required String shopName,
+    required String shopAddress,
+    required double? shopLat,
+    required double? shopLng,
+    required bool isFareConfirmed,
+  }) {
+    if (fare == null) {
+      return Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.grey[100],
+          border: Border.all(color: Colors.grey[300]!, width: 1),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          children: [
+            Row(
               children: [
-                Row(
-                  children: [
-                    Icon(Icons.hourglass_empty,
-                        color: Colors.grey[600], size: 20),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text(
-                        'Waiting for fare proposal',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
+                Icon(Icons.hourglass_empty,
+                    color: Colors.grey[600], size: 20),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Waiting for fare proposal',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
                     ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'The mechanic will propose a fare based on the work needed',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.grey[600],
                   ),
                 ),
               ],
             ),
-          );
-        }
+            const SizedBox(height: 8),
+            Text(
+              'The mechanic will propose a fare based on the work needed',
+              style: TextStyle(
+                fontSize: 12,
+                color: Colors.grey[600],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
-        final fareDoc = snapshot.data!.docs.first;
-        final fare =
-            Fare.fromMap(fareDoc.data() as Map<String, dynamic>, fareDoc.id);
-
-        return FutureBuilder<DocumentSnapshot>(
-          future: FirebaseFirestore.instance
-              .collection('users')
-              .doc(request.mechanicId ?? fare.mechanicId)
-              .get(),
-          builder: (context, mechSnap) {
-            String mechanicName = 'Mechanic';
-            if (mechSnap.hasData &&
-                mechSnap.data != null &&
-                mechSnap.data!.exists) {
-              final mData = mechSnap.data!.data() as Map<String, dynamic>?;
-              mechanicName = mData?['name'] ?? mData?['shop_name'] ?? 'Mechanic';
-            }
-
-            return Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: fare.isBothConfirmed
+            ? Colors.green[50]
+            : (fare.clientConfirmed ? Colors.blue[50] : Colors.orange[50]),
+        border: Border.all(
+          color: fare.isBothConfirmed
+              ? Colors.green
+              : (fare.clientConfirmed ? Colors.blue : Colors.orange),
+          width: 2,
+        ),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                fare.isBothConfirmed
+                    ? Icons.check_circle
+                    : (fare.clientConfirmed
+                        ? Icons.schedule
+                        : Icons.notification_important),
                 color: fare.isBothConfirmed
-                    ? Colors.green[50]
-                    : (fare.clientConfirmed ? Colors.blue[50] : Colors.orange[50]),
-                border: Border.all(
-                  color: fare.isBothConfirmed
-                      ? Colors.green
-                      : (fare.clientConfirmed ? Colors.blue : Colors.orange),
-                  width: 2,
+                    ? Colors.green
+                    : (fare.clientConfirmed
+                        ? Colors.blue
+                        : Colors.orange[900]),
+                size: 24,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  fare.isBothConfirmed
+                      ? 'Fare Agreed!'
+                      : (fare.clientConfirmed
+                          ? 'Waiting for Mechanic'
+                          : '⚡ New Fare Proposal'),
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: fare.isBothConfirmed
+                        ? AppColors.success
+                        : (fare.clientConfirmed
+                            ? AppColors.accent
+                            : Colors.orange[900]),
+                  ),
                 ),
-                borderRadius: BorderRadius.circular(12),
+              ),
+              Text(
+                'Rs ${fare.amount.toStringAsFixed(0)}',
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF1E1E1E),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            fare.description,
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF1E1E1E),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Icon(
+                fare.mechanicConfirmed ? Icons.check : Icons.close,
+                size: 16,
+                color: fare.mechanicConfirmed
+                    ? AppColors.success
+                    : AppColors.error,
+              ),
+              Text(
+                ' $mechanicName  ',
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF1E1E1E),
+                ),
+              ),
+              Icon(
+                fare.clientConfirmed ? Icons.check : Icons.close,
+                size: 16,
+                color: fare.clientConfirmed
+                    ? AppColors.success
+                    : AppColors.error,
+              ),
+              const Text(
+                ' You',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF1E1E1E),
+                ),
+              ),
+            ],
+          ),
+
+          // Workshop details & Get Directions button after mechanic accepts / fare confirmed
+          if (isFareConfirmed) ...[
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.green.shade300, width: 1.5),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.04),
+                    blurRadius: 4,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      Icon(
-                        fare.isBothConfirmed
-                            ? Icons.check_circle
-                            : (fare.clientConfirmed
-                                ? Icons.schedule
-                                : Icons.notification_important),
-                        color: fare.isBothConfirmed
-                            ? Colors.green
-                            : (fare.clientConfirmed
-                                ? Colors.blue
-                                : Colors.orange[900]),
-                        size: 24,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          fare.isBothConfirmed
-                              ? 'Fare Agreed!'
-                              : (fare.clientConfirmed
-                                  ? 'Waiting for Mechanic'
-                                  : '⚡ New Fare Proposal'),
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: fare.isBothConfirmed
-                                ? AppColors.success
-                                : (fare.clientConfirmed
-                                    ? AppColors.accent
-                                    : Colors.orange[900]),
-                          ),
+                      Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: AppColors.primary.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(8),
                         ),
+                        child: const Icon(Icons.storefront_rounded,
+                            color: AppColors.primary, size: 20),
                       ),
-                      Text(
-                        'Rs ${fare.amount.toStringAsFixed(0)}',
-                        style: const TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF1E1E1E),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              shopName,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF1E1E1E),
+                              ),
+                            ),
+                            if (shopAddress.isNotEmpty)
+                              Text(
+                                shopAddress,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.grey[700],
+                                ),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                          ],
                         ),
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    fare.description,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF1E1E1E),
-                    ),
                   ),
                   const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Icon(
-                        fare.mechanicConfirmed ? Icons.check : Icons.close,
-                        size: 16,
-                        color: fare.mechanicConfirmed
-                            ? AppColors.success
-                            : AppColors.error,
-                      ),
-                      Text(
-                        ' $mechanicName  ',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF1E1E1E),
-                        ),
-                      ),
-                      Icon(
-                        fare.clientConfirmed ? Icons.check : Icons.close,
-                        size: 16,
-                        color: fare.clientConfirmed
-                            ? AppColors.success
-                            : AppColors.error,
-                      ),
-                      const Text(
-                        ' You',
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      icon: const Icon(Icons.navigation_rounded,
+                          color: Colors.white, size: 18),
+                      label: const Text(
+                        'Get Directions to Workshop',
                         style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF1E1E1E),
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
                         ),
                       ),
-                    ],
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        elevation: 1,
+                      ),
+                      onPressed: () {
+                        if (shopLat != null && shopLng != null) {
+                          _openMaps(shopLat, shopLng);
+                        } else if (shopAddress.isNotEmpty) {
+                          _openMapsWithAddress(shopAddress);
+                        } else {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content:
+                                  Text('Workshop location is not available'),
+                            ),
+                          );
+                        }
+                      },
+                    ),
                   ),
-                  if (!fare.clientConfirmed) ...[
-                    const SizedBox(height: 16),
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: AppColors.accentOrange.withOpacity(0.2),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(Icons.priority_high,
-                              color: Colors.orange[900], size: 20),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Action required: Review and confirm the fare',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.orange[900],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: ElevatedButton.icon(
-                            onPressed: () {
-                              _showCounterOfferDialog(context, request, fare);
-                            },
-                            icon: const Icon(Icons.edit, size: 18),
-                            label: const Text(
-                              'Counter Offer',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppColors.accent,
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: ElevatedButton.icon(
-                            onPressed: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => FareAgreementScreen(
-                                    serviceRequest: request,
-                                    isMechanic: false,
-                                  ),
-                                ),
-                              );
-                            },
-                            icon: const Icon(Icons.check_circle, size: 18),
-                            label: const Text(
-                              'Accept',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppColors.success,
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
                 ],
               ),
-            );
-          },
-        );
-      },
+            ),
+          ],
+
+          if (!fare.clientConfirmed) ...[
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.accentOrange.withOpacity(0.2),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.priority_high,
+                      color: Colors.orange[900], size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Action required: Review and confirm the fare',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.orange[900],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: () {
+                      _showCounterOfferDialog(context, request, fare);
+                    },
+                    icon: const Icon(Icons.edit, size: 18),
+                    label: const Text(
+                      'Counter Offer',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.accent,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => FareAgreementScreen(
+                            serviceRequest: request,
+                            isMechanic: false,
+                          ),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.check_circle, size: 18),
+                    label: const Text(
+                      'Accept',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.success,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
     );
   }
 

@@ -103,7 +103,7 @@ class _KycOnboardingScreenState extends State<KycOnboardingScreen> {
         'city': _cityController.text.trim(),
         'skills': _selectedServices,
         'kyc_completed': true,
-        'approval_status': 'approved',
+        // approval_status is intentionally NOT set here — admin controls it
       };
 
       await authProvider.updateProfile(updates);

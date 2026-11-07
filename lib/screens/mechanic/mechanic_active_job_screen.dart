@@ -24,7 +24,6 @@ class MechanicActiveJobScreen extends StatefulWidget {
 
 class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
   final ServiceRequestService _serviceRequestService = ServiceRequestService();
-
   ServiceRequest? _currentRequest;
   bool _isLoading = true;
 
@@ -71,6 +70,7 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
   Future<void> _refreshActiveJob() async {
     await _loadActiveJob();
   }
+
 
   @override
   Widget build(BuildContext context) {
@@ -834,13 +834,45 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
   }
 
   void _showLocationMap(double latitude, double longitude, String address) {
-    showDialog(
+    showModalBottomSheet(
       context: context,
-      builder: (context) => Dialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) => SizedBox(
+        height: MediaQuery.of(context).size.height * 0.65,
         child: Column(
-          mainAxisSize: MainAxisSize.min,
           children: [
+            const SizedBox(height: 8),
+            Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.grey[300],
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Row(
+                children: [
+                  const Icon(Icons.location_on, color: Colors.red, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      address,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
             Expanded(
               child: GoogleMap(
                 initialCameraPosition: CameraPosition(
@@ -851,41 +883,36 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
                   Marker(
                     markerId: const MarkerId('job_location'),
                     position: LatLng(latitude, longitude),
-                    infoWindow: InfoWindow(title: address),
+                    infoWindow: InfoWindow(title: 'Customer Location', snippet: address),
                   ),
                 },
+                zoomControlsEnabled: false,
+                myLocationButtonEnabled: false,
               ),
             ),
             Padding(
               padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Customer Location',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
+              child: SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  icon: const Icon(Icons.navigation_rounded, color: Colors.white),
+                  label: const Text(
+                    'Navigate with Google Maps',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    address,
-                    style: TextStyle(fontSize: 14, color: Colors.grey[600]),
-                  ),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton(
-                      onPressed: () => Navigator.pop(context),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primary,
-                        foregroundColor: Colors.white,
-                      ),
-                      child: const Text('Close'),
-                    ),
-                  ),
-                ],
+                  onPressed: () {
+                    Navigator.pop(context);
+                    _openMaps(latitude, longitude);
+                  },
+                ),
               ),
             ),
           ],
