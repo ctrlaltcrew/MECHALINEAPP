@@ -179,6 +179,20 @@ create table service_requests (
   - `chat_images/{chatId}/…`, `chat_voices/{chatId}/…`: only chat participants can read and upload.
   - Store the **file path** in the database (not a URL), and create a signed URL when displaying it.
 
+**Status (2026-11-23): done. Gate passed** (security check passed, import counts match). Project ref `pncgrvpjvomnghvthwep`.
+- `supabase/migrations/20261123000000_init.sql`: all tables, RLS, guard triggers, RPCs (`nearby_mechanics`, `nearby_requests`, `nearby_mechanics_for_request`, `accept_request`, `complete_request`, `set_mechanic_approval`, `get_or_create_chat`), realtime, and the private `mechaline` bucket with its policies.
+- `supabase/tests/security_check.sql`: the gate's "must fail" list plus FCFS, fare, completion and review checks. Runs in a transaction and rolls back.
+- Deviations from the outline above:
+  - Locations are `latitude`/`longitude` columns (same names the app uses) with a generated PostGIS column for distance queries.
+  - CNIC, license number and date of birth live in `profile_private` (owner and admin only), not in `profiles`, which every signed-in user can read.
+  - One chat per client/mechanic pair, as the app does today. Chats are created only by `get_or_create_chat`. System messages are `type = 'system'` sent by the mechanic.
+  - Reviews are readable by every signed-in user (they're shown on workshop pages). `rating`/`total_reviews` on `profiles` are kept by a trigger.
+  - Fares: each side sets only its own confirmation, and changing the amount clears the other side's confirmation (today's app keeps it, which lets a confirmed fare change silently).
+  - Request statuses: `chat, pending, accepted, on_the_way, arrived, in_progress, completed, cancelled`. Clients can only cancel; the assigned mechanic moves the job along; only `complete_request` completes it. `updated_at` is set by triggers, so the app doesn't need to send it.
+- 2026-11-23: pushed with `supabase db push --remote`; `security_check.sql` → ALL CHECKS PASSED.
+- `scripts/import_supabase.js`: wipes imported data, creates auth users (no passwords, `app_metadata.firebase_uid`), maps every collection, prints counts. `--dry-run` maps without touching Supabase. Dry run on the 2026-11-20 export: 19 users, 10 profiles, 4 requests, 1 fare, 1 chat, 5 messages. Skipped: 3 profiles with no auth account, 2 profiles with no role (they pick a role at next sign-in). Mechanics without `approval_status` import as `pending`.
+- 2026-11-23: real import ran; Supabase counts match (19 users, 10 profiles, 4 requests, 1 fare, 1 chat, 5 messages).
+
 **Data import script** (Node, reads Phase 0 JSON, writes with the service-role key):
 1. Import Auth users first (see Phase 3). Build a map `firebase_uid → new uuid`.
 2. Insert profiles, then requests, fares, chats, messages, reviews, payments, rewriting every `*_id` through the map and normalising field names (bug #6).

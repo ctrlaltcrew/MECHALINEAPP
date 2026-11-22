@@ -31,3 +31,4 @@ ios/Flutter/ephemeral/
 scripts/export/
 scripts/node_modules/
 *service-account*.json
+scripts/.env
