@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 import '../../providers/auth_provider.dart';
 import '../../utils/constants.dart';
@@ -50,7 +49,7 @@ class _MechanicChatsListScreenState extends State<MechanicChatsListScreen> {
   Widget build(BuildContext context) {
     final authProvider = Provider.of<AuthProvider>(context);
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final mechanicId = authProvider.firebaseUser?.uid;
+    final mechanicId = authProvider.uid;
 
     if (mechanicId == null) {
       return const Scaffold(
@@ -190,11 +189,8 @@ class _MechanicChatsListScreenState extends State<MechanicChatsListScreen> {
                   borderRadius: const BorderRadius.vertical(
                     top: Radius.circular(28),
                   ),
-                  child: StreamBuilder<QuerySnapshot>(
-                    stream: FirebaseFirestore.instance
-                        .collection('chats')
-                        .where('participants', arrayContains: mechanicId)
-                        .snapshots(),
+                  child: StreamBuilder<List<Map<String, dynamic>>>(
+                    stream: ChatService().watchUserChats(mechanicId),
                     builder: (context, snapshot) {
                       if (snapshot.connectionState == ConnectionState.waiting) {
                         return const Center(
@@ -206,16 +202,14 @@ class _MechanicChatsListScreenState extends State<MechanicChatsListScreen> {
                         return Center(child: Text('Error: ${snapshot.error}'));
                       }
 
-                      if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                      if (!snapshot.hasData || snapshot.data!.isEmpty) {
                         return _buildEmptyState(isDarkMode);
                       }
 
-                      final chats = snapshot.data!.docs.toList()
+                      final chats = snapshot.data!.toList()
                         ..sort((a, b) {
-                          final aData = a.data() as Map<String, dynamic>?;
-                          final bData = b.data() as Map<String, dynamic>?;
-                          final aTime = aData?['updated_at'] as Timestamp?;
-                          final bTime = bData?['updated_at'] as Timestamp?;
+                          final aTime = a['updated_at'] as DateTime?;
+                          final bTime = b['updated_at'] as DateTime?;
 
                           if (aTime == null && bTime == null) return 0;
                           if (aTime == null) return 1;
@@ -237,12 +231,11 @@ class _MechanicChatsListScreenState extends State<MechanicChatsListScreen> {
                               : const Color(0xFFEEEEEE),
                         ),
                         itemBuilder: (context, index) {
-                          final chat = chats[index];
-                          final chatId = chat.id;
-                          final data = chat.data() as Map<String, dynamic>? ?? {};
+                          final data = chats[index];
+                          final String chatId = data['id'];
                           final participants =
                               List<String>.from(data['participants'] ?? []);
-                          final updatedAt = data['updated_at'] as Timestamp?;
+                          final updatedAt = data['updated_at'] as DateTime?;
 
                           final clientId = participants.firstWhere(
                             (id) => id != mechanicId,
@@ -251,40 +244,28 @@ class _MechanicChatsListScreenState extends State<MechanicChatsListScreen> {
 
                           if (clientId.isEmpty) return const SizedBox.shrink();
 
-                          return FutureBuilder<DocumentSnapshot>(
-                            future: FirebaseFirestore.instance
-                                .collection('users')
-                                .doc(clientId)
-                                .get(),
+                          return FutureBuilder<Map<String, dynamic>?>(
+                            future: authProvider.getUserById(clientId),
                             builder: (context, userSnapshot) {
                               String clientName = 'Client';
                               String? avatarUrl;
-                              if (userSnapshot.hasData &&
-                                  userSnapshot.data!.exists) {
-                                final userData = userSnapshot.data!.data()
-                                    as Map<String, dynamic>?;
-                                clientName = userData?['name'] ?? 'Client';
-                                avatarUrl = userData?['profileImage'] ??
-                                    userData?['avatar'];
+                              final userData = userSnapshot.data;
+                              if (userData != null) {
+                                clientName = userData['name'] ?? 'Client';
+                                avatarUrl = userData['profile_image'] ??
+                                    userData['profileImage'] ??
+                                    userData['avatar'];
                               }
 
-                              return StreamBuilder<QuerySnapshot>(
-                                stream: FirebaseFirestore.instance
-                                    .collection('chats')
-                                    .doc(chatId)
-                                    .collection('messages')
-                                    .orderBy('timestamp', descending: true)
-                                    .limit(1)
-                                    .snapshots(),
+                              return StreamBuilder<Map<String, dynamic>?>(
+                                stream: ChatService().watchLastMessage(chatId),
                                 builder: (context, msgSnapshot) {
                                   String lastMessage = 'No messages yet';
                                   String lastSenderId = '';
                                   bool hasUnread = false;
 
-                                  if (msgSnapshot.hasData &&
-                                      msgSnapshot.data!.docs.isNotEmpty) {
-                                    final lastMsg = msgSnapshot.data!.docs.first
-                                        .data() as Map<String, dynamic>?;
+                                  if (msgSnapshot.data != null) {
+                                    final lastMsg = msgSnapshot.data;
                                     lastMessage =
                                         lastMsg?['message'] ?? 'Image';
                                     lastSenderId =
@@ -308,7 +289,7 @@ class _MechanicChatsListScreenState extends State<MechanicChatsListScreen> {
                                   }
 
                                   final formattedTime = updatedAt != null
-                                      ? _formatTime(updatedAt.toDate())
+                                      ? _formatTime(updatedAt)
                                       : 'Just Now';
                                   final isSentByMe = lastSenderId == mechanicId;
                                   final messagePreview = isSentByMe

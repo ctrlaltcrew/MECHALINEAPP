@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:image_picker/image_picker.dart';
 import 'dart:io';
 import 'package:mechaline/providers/auth_provider.dart';
@@ -168,7 +167,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
               'lng': locData.longitude!,
               'latitude': locData.latitude!,
               'longitude': locData.longitude!,
-              'updated_at': FieldValue.serverTimestamp(),
             };
           }
         } catch (e) {

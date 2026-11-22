@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:mechaline/services/review_service.dart';
 import 'package:provider/provider.dart';
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/models/service_request.dart';
@@ -50,36 +50,20 @@ class _ClientReviewScreenState extends State<ClientReviewScreen> {
 
     try {
       final authProvider = Provider.of<AuthProvider>(context, listen: false);
-      final uid = authProvider.firebaseUser?.uid;
+      final uid = authProvider.uid;
       final userName = authProvider.userProfile?['name'] ?? 'Client';
 
       if (uid == null) throw Exception('Not authenticated');
 
-      final reviewId =
-          FirebaseFirestore.instance.collection('reviews').doc().id;
-
-      final reviewData = {
-        'id': reviewId,
-        'client_id': uid,
-        'client_name': userName,
-        'mechanic_id': widget.serviceRequest.mechanicId ?? '',
-        'mechanic_name': widget.serviceRequest.mechanic?.name ?? 'Mechanic',
-        'service_request_id': widget.serviceRequest.id,
-        'rating': _rating,
-        'comment': _commentController.text.trim(),
-        'created_at': FieldValue.serverTimestamp(),
-      };
-
-      await FirebaseFirestore.instance
-          .collection('reviews')
-          .doc(reviewId)
-          .set(reviewData);
-
-      // Update service request to mark as reviewed
-      await FirebaseFirestore.instance
-          .collection('serviceRequests')
-          .doc(widget.serviceRequest.id)
-          .update({'reviewed': true});
+      await ReviewService().submitReview(
+        serviceRequestId: widget.serviceRequest.id,
+        clientId: uid,
+        clientName: userName,
+        mechanicId: widget.serviceRequest.mechanicId ?? '',
+        mechanicName: widget.serviceRequest.mechanic?.name ?? 'Mechanic',
+        rating: _rating,
+        comment: _commentController.text.trim(),
+      );
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

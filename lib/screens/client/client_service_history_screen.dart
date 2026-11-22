@@ -28,7 +28,7 @@ class _ClientServiceHistoryScreenState
 
   Future<void> _loadHistory() async {
     final auth = Provider.of<AuthProvider>(context, listen: false);
-    final uid = auth.firebaseUser?.uid;
+    final uid = auth.uid;
     if (uid != null) {
       final requests = await ServiceRequestService().getServiceHistory();
       setState(() {

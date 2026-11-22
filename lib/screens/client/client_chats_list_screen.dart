@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/screens/client/client_chat_screen.dart';
 import 'package:mechaline/utils/constants.dart';
@@ -49,7 +48,7 @@ class _ClientChatsListScreenState extends State<ClientChatsListScreen> {
   Widget build(BuildContext context) {
     final authProvider = Provider.of<AuthProvider>(context);
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final uid = authProvider.firebaseUser?.uid;
+    final uid = authProvider.uid;
 
     if (uid == null) {
       return const Scaffold(
@@ -192,11 +191,8 @@ class _ClientChatsListScreenState extends State<ClientChatsListScreen> {
                   borderRadius: const BorderRadius.vertical(
                     top: Radius.circular(28),
                   ),
-                  child: StreamBuilder<QuerySnapshot>(
-                    stream: FirebaseFirestore.instance
-                        .collection('chats')
-                        .where('participants', arrayContains: uid)
-                        .snapshots(),
+                  child: StreamBuilder<List<Map<String, dynamic>>>(
+                    stream: ChatService().watchUserChats(uid),
                     builder: (context, snapshot) {
                       if (snapshot.connectionState == ConnectionState.waiting) {
                         return const Center(
@@ -215,17 +211,15 @@ class _ClientChatsListScreenState extends State<ClientChatsListScreen> {
                         );
                       }
 
-                      if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                      if (!snapshot.hasData || snapshot.data!.isEmpty) {
                         return _buildEmptyState(isDarkMode);
                       }
 
                       // Sort chats by updated_at client-side
-                      final chats = snapshot.data!.docs.toList();
+                      final chats = snapshot.data!.toList();
                       chats.sort((a, b) {
-                        final aData = a.data() as Map<String, dynamic>;
-                        final bData = b.data() as Map<String, dynamic>;
-                        final aTime = aData['updated_at'] as Timestamp?;
-                        final bTime = bData['updated_at'] as Timestamp?;
+                        final aTime = a['updated_at'] as DateTime?;
+                        final bTime = b['updated_at'] as DateTime?;
                         if (aTime == null && bTime == null) return 0;
                         if (aTime == null) return 1;
                         if (bTime == null) return -1;
@@ -245,9 +239,8 @@ class _ClientChatsListScreenState extends State<ClientChatsListScreen> {
                               : const Color(0xFFEEEEEE),
                         ),
                         itemBuilder: (context, index) {
-                          final chatDoc = chats[index];
-                          final chatData = chatDoc.data() as Map<String, dynamic>;
-                          final chatId = chatDoc.id;
+                          final chatData = chats[index];
+                          final String chatId = chatData['id'];
 
                           final participants =
                               List<String>.from(chatData['participants'] ?? []);
@@ -255,26 +248,24 @@ class _ClientChatsListScreenState extends State<ClientChatsListScreen> {
                               (id) => id != uid,
                               orElse: () => '');
 
-                          return FutureBuilder<DocumentSnapshot>(
-                            future: FirebaseFirestore.instance
-                                .collection('users')
-                                .doc(otherUserId)
-                                .get(),
+                          return FutureBuilder<Map<String, dynamic>?>(
+                            future: authProvider.getUserById(otherUserId),
                             builder: (context, userSnapshot) {
                               String mechanicName = 'Mechanic';
                               String? avatarUrl;
                               bool isOnline = true;
 
-                              if (userSnapshot.hasData &&
-                                  userSnapshot.data!.exists) {
-                                final userData = userSnapshot.data!.data()
-                                    as Map<String, dynamic>?;
-                                mechanicName = userData?['name'] ??
-                                    userData?['shop_name'] ??
+                              final userData = userSnapshot.data;
+                              if (userData != null) {
+                                mechanicName = userData['name'] ??
+                                    userData['shop_name'] ??
                                     'Mechanic';
-                                avatarUrl = userData?['profileImage'] ??
-                                    userData?['avatar'];
-                                isOnline = userData?['isAvailable'] ?? true;
+                                avatarUrl = userData['profile_image'] ??
+                                    userData['profileImage'] ??
+                                    userData['avatar'];
+                                isOnline = userData['is_available'] ??
+                                    userData['isAvailable'] ??
+                                    true;
                               }
 
                               final lastMessage =
@@ -282,7 +273,7 @@ class _ClientChatsListScreenState extends State<ClientChatsListScreen> {
                               final lastSenderId =
                                   chatData['last_sender_id']?.toString() ?? '';
                               final updatedAt =
-                                  chatData['updated_at'] as Timestamp?;
+                                  chatData['updated_at'] as DateTime?;
                               final unreadCount =
                                   chatData['unread_count_$uid'] ?? 0;
 
@@ -298,7 +289,7 @@ class _ClientChatsListScreenState extends State<ClientChatsListScreen> {
                               }
 
                               final formattedTime = updatedAt != null
-                                  ? _formatTime(updatedAt.toDate())
+                                  ? _formatTime(updatedAt)
                                   : 'Just Now';
                               final isSentByMe = lastSenderId == uid;
                               final messagePreview = isSentByMe

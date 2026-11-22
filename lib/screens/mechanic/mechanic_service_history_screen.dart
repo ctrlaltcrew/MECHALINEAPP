@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:mechaline/services/review_service.dart';
+import 'package:mechaline/services/service_request_service.dart';
 
 import 'package:mechaline/models/service_request.dart';
 import 'package:mechaline/utils/constants.dart';
@@ -23,18 +24,15 @@ class _MechanicServiceHistoryScreenState
   Widget build(BuildContext context) {
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final uid = authProvider.firebaseUser?.uid;
+    final uid = authProvider.uid;
 
     if (uid == null) {
       return const Center(child: Text('Please log in'));
     }
 
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('serviceRequests')
-          .where('mechanic_id', isEqualTo: uid)
-          .where('status', isEqualTo: 'completed')
-          .snapshots(),
+    return StreamBuilder<List<Map<String, dynamic>>>(
+      stream: ServiceRequestService()
+          .watchRequests(mechanicId: uid, statuses: ['completed']),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(
@@ -45,7 +43,7 @@ class _MechanicServiceHistoryScreenState
           return Center(child: Text('Error: ${snapshot.error}'));
         }
 
-        if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+        if (!snapshot.hasData || snapshot.data!.isEmpty) {
           return Center(
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -69,12 +67,10 @@ class _MechanicServiceHistoryScreenState
         }
 
         // Sort documents by updated_at in the app
-        final docs = snapshot.data!.docs.toList();
+        final docs = snapshot.data!.toList();
         docs.sort((a, b) {
-          final aData = a.data() as Map<String, dynamic>;
-          final bData = b.data() as Map<String, dynamic>;
-          final aTime = aData['updated_at'] as Timestamp?;
-          final bTime = bData['updated_at'] as Timestamp?;
+          final aTime = a['updated_at'] as DateTime?;
+          final bTime = b['updated_at'] as DateTime?;
           if (aTime == null || bTime == null) return 0;
           return bTime.compareTo(aTime); // descending order
         });
@@ -84,8 +80,7 @@ class _MechanicServiceHistoryScreenState
           itemCount: docs.length,
           itemBuilder: (context, index) {
             final doc = docs[index];
-            final request = ServiceRequest.fromMap(
-                doc.data() as Map<String, dynamic>, doc.id);
+            final request = ServiceRequest.fromMap(doc, doc['id']);
 
             return _buildHistoryCard(
               key: ValueKey(request.id),
@@ -208,12 +203,8 @@ class _MechanicServiceHistoryScreenState
     }
 
     // Load review data once and cache it
-    return FutureBuilder<QuerySnapshot>(
-      future: FirebaseFirestore.instance
-          .collection('reviews')
-          .where('service_request_id', isEqualTo: requestId)
-          .limit(1)
-          .get(),
+    return FutureBuilder<Map<String, dynamic>?>(
+      future: ReviewService().getReviewForRequest(requestId),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return Container(
@@ -248,9 +239,7 @@ class _MechanicServiceHistoryScreenState
         }
 
         // Cache the result
-        final reviewData = snapshot.hasData && snapshot.data!.docs.isNotEmpty
-            ? snapshot.data!.docs.first.data() as Map<String, dynamic>
-            : null;
+        final reviewData = snapshot.data;
         _reviewsCache[requestId] = reviewData;
 
         return _buildReviewWidget(reviewData, isDarkMode);

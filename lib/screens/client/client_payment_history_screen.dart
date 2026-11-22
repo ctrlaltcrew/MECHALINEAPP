@@ -23,7 +23,7 @@ class _ClientPaymentHistoryScreenState
     final authProvider = Provider.of<AuthProvider>(context);
     final themeProvider = Provider.of<ThemeProvider>(context);
     final isDarkMode = themeProvider.isDarkMode;
-    final clientId = authProvider.firebaseUser?.uid;
+    final clientId = authProvider.uid;
 
     if (clientId == null) {
       return Scaffold(

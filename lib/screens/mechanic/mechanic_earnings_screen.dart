@@ -22,7 +22,7 @@ class _MechanicEarningsScreenState extends State<MechanicEarningsScreen> {
     final authProvider = Provider.of<AuthProvider>(context);
     final themeProvider = Provider.of<ThemeProvider>(context);
     final isDarkMode = themeProvider.isDarkMode;
-    final mechanicId = authProvider.firebaseUser?.uid;
+    final mechanicId = authProvider.uid;
 
     if (mechanicId == null) {
       return Scaffold(

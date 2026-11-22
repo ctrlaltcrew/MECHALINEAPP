@@ -2,7 +2,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/providers/theme_provider.dart';
@@ -44,10 +43,8 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
     _heartbeat = Timer.periodic(
         const Duration(minutes: 2), (_) => _sendHeartbeat());
     // Reload the job list whenever a pending request is added/changed
-    _pendingJobsSub = FirebaseFirestore.instance
-        .collection('serviceRequests')
-        .where('status', isEqualTo: 'pending')
-        .snapshots()
+    _pendingJobsSub = _serviceRequestService
+        .watchRequests(statuses: ['pending'])
         .skip(1)
         .listen((_) {
       if (mounted) _loadActiveRequests();
@@ -71,18 +68,14 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
   // Marks the mechanic online while the app is open. Customers treat a
   // last_seen older than 10 min as offline (app closed/killed).
   void _sendHeartbeat() {
-    final uid = Provider.of<AuthProvider>(context, listen: false).firebaseUser?.uid;
-    if (uid == null) return;
-    final profile =
-        Provider.of<AuthProvider>(context, listen: false).userProfile;
-    FirebaseFirestore.instance.collection('users').doc(uid).set({
-      'is_online': profile?['is_available'] != false,
-      'last_seen': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true)).catchError(
-        (e) => debugPrint('Heartbeat failed: $e'));
+    final auth = Provider.of<AuthProvider>(context, listen: false);
+    auth
+        .setOnline(auth.userProfile?['is_available'] != false)
+        .catchError((e) => debugPrint('Heartbeat failed: $e'));
   }
 
   Future<void> _loadActiveRequests() async {
+    final auth = Provider.of<AuthProvider>(context, listen: false);
     setState(() => _isLoading = true);
     try {
       // First check if mechanic has any active jobs
@@ -100,11 +93,9 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
 
       // Jobs are matched against the shop location set in the profile,
       // not the mechanic's GPS. No shop location → only direct requests show.
-      final uid = Provider.of<AuthProvider>(context, listen: false).firebaseUser?.uid;
-      final userDoc = uid == null
-          ? null
-          : await FirebaseFirestore.instance.collection('users').doc(uid).get();
-      final shop = userDoc?.data()?['location'];
+      final uid = auth.uid;
+      final userDoc = uid == null ? null : await auth.getUserById(uid);
+      final shop = userDoc?['location'];
       final latitude = shop is Map
           ? double.tryParse('${shop['lat'] ?? shop['latitude']}') ?? 0.0
           : 0.0;
@@ -180,13 +171,13 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
               icon: CircleAvatar(
                 radius: 16,
                 backgroundColor: AppColors.primary.withOpacity(0.1),
-                backgroundImage: authProvider.firebaseUser?.photoURL != null
-                    ? NetworkImage(authProvider.firebaseUser!.photoURL!)
+                backgroundImage: authProvider.photoUrl != null
+                    ? NetworkImage(authProvider.photoUrl!)
                     : authProvider.userProfile?['profile_image_url'] != null
                         ? NetworkImage(
                             authProvider.userProfile!['profile_image_url'])
                         : null,
-                child: (authProvider.firebaseUser?.photoURL == null &&
+                child: (authProvider.photoUrl == null &&
                         authProvider.userProfile?['profile_image_url'] == null)
                     ? Text(
                         authProvider.userProfile?['name']
@@ -196,15 +187,15 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
                             ? authProvider.userProfile!['name']
                                 .toString()[0]
                                 .toUpperCase()
-                            : authProvider.firebaseUser?.displayName
+                            : authProvider.displayName
                                         ?.isNotEmpty ==
                                     true
-                                ? authProvider.firebaseUser!.displayName![0]
+                                ? authProvider.displayName![0]
                                     .toUpperCase()
                                 : authProvider
-                                            .firebaseUser?.email?.isNotEmpty ==
+                                            .email?.isNotEmpty ==
                                         true
-                                    ? authProvider.firebaseUser!.email![0]
+                                    ? authProvider.email![0]
                                         .toUpperCase()
                                     : 'M',
                         style: const TextStyle(
@@ -515,11 +506,8 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
 
   Future<Map<String, dynamic>?> _getClientDetails(String clientId) async {
     try {
-      final doc = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(clientId)
-          .get();
-      return doc.data();
+      return await Provider.of<AuthProvider>(context, listen: false)
+          .getUserById(clientId);
     } catch (e) {
       debugPrint('Error fetching client details: $e');
       return null;

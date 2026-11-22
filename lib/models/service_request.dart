@@ -1,4 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:mechaline/models/user.dart';
 
 class ServiceRequest {
@@ -76,7 +75,7 @@ class ServiceRequest {
 
     DateTime? tryDate(dynamic v) {
       if (v == null) return null;
-      if (v is Timestamp) return v.toDate();
+      if (v is DateTime) return v;
       return DateTime.tryParse(v.toString());
     }
 
@@ -157,14 +156,13 @@ class ServiceRequest {
       'images': images,
       'estimated_cost': estimatedCost,
       'final_cost': finalCost,
-      'scheduled_time':
-          scheduledTime != null ? Timestamp.fromDate(scheduledTime!) : null,
-      'start_time': startTime != null ? Timestamp.fromDate(startTime!) : null,
-      'end_time': endTime != null ? Timestamp.fromDate(endTime!) : null,
+      'scheduled_time': scheduledTime,
+      'start_time': startTime,
+      'end_time': endTime,
       'client': client?.toMap(),
       'mechanic': mechanic?.toMap(),
-      'created_at': Timestamp.fromDate(createdAt),
-      'updated_at': Timestamp.fromDate(updatedAt),
+      'created_at': createdAt,
+      'updated_at': updatedAt,
       'reviewed': reviewed,
     };
   }

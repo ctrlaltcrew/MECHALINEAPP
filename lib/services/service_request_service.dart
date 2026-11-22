@@ -10,6 +10,8 @@ import 'package:mechaline/services/location_service.dart';
 import 'package:mechaline/services/notification_service.dart';
 import 'package:mechaline/services/chat_service.dart';
 import 'package:mechaline/services/payment_service.dart';
+import 'package:mechaline/services/firestore_utils.dart';
+import 'package:mechaline/services/review_service.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 class ServiceRequestService {
@@ -17,6 +19,39 @@ class ServiceRequestService {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
   final FirebaseStorage _storage = FirebaseStorage.instance;
   final PaymentService _paymentService = PaymentService();
+
+  // -------------------------
+  // Live request lists (plain maps with 'id')
+  // -------------------------
+  Stream<List<Map<String, dynamic>>> watchRequests({
+    String? clientId,
+    String? mechanicId,
+    List<String>? statuses,
+  }) {
+    Query<Map<String, dynamic>> q = _db.collection('serviceRequests');
+    if (clientId != null) q = q.where('client_id', isEqualTo: clientId);
+    if (mechanicId != null) q = q.where('mechanic_id', isEqualTo: mechanicId);
+    if (statuses != null) q = q.where('status', whereIn: statuses);
+    return q.snapshots().map(docsToMaps);
+  }
+
+  /// Live single request, null if deleted.
+  Stream<Map<String, dynamic>?> watchRequest(String requestId) => _db
+      .collection('serviceRequests')
+      .doc(requestId)
+      .snapshots()
+      .map((d) => d.exists ? docToMap(d) : null);
+
+  /// Updates fields on a request and stamps updated_at.
+  /// [stampField] (e.g. 'cancelled_at') is also set to server time.
+  Future<void> updateRequestFields(String requestId, Map<String, dynamic> fields,
+      {String? stampField}) {
+    return _db.collection('serviceRequests').doc(requestId).update({
+      ...fields,
+      'updated_at': FieldValue.serverTimestamp(),
+      if (stampField != null) stampField: FieldValue.serverTimestamp(),
+    });
+  }
 
   // -------------------------
   // Active Requests (Client)
@@ -32,7 +67,7 @@ class ServiceRequestService {
         .get();
 
     return snap.docs
-        .map((doc) => ServiceRequest.fromMap(doc.data(), doc.id))
+        .map((doc) => ServiceRequest.fromMap(plainData(doc), doc.id))
         .toList();
   }
 
@@ -50,7 +85,7 @@ class ServiceRequestService {
 
     final requests = <ServiceRequest>[];
     for (var doc in snap.docs) {
-      final data = doc.data();
+      final data = plainData(doc);
       final clientId = data['client_id'];
 
       // Fetch client details
@@ -58,7 +93,7 @@ class ServiceRequestService {
         try {
           final clientDoc = await _db.collection('users').doc(clientId).get();
           if (clientDoc.exists) {
-            data['client'] = clientDoc.data();
+            data['client'] = docToMap(clientDoc);
           }
         } catch (e) {
           debugPrint('Error fetching client data: $e');
@@ -85,7 +120,7 @@ class ServiceRequestService {
         .get();
 
     return snap.docs
-        .map((doc) => ServiceRequest.fromMap(doc.data(), doc.id))
+        .map((doc) => ServiceRequest.fromMap(plainData(doc), doc.id))
         .toList();
   }
 
@@ -105,7 +140,7 @@ class ServiceRequestService {
 
     final requests = <ServiceRequest>[];
     for (var doc in snap.docs) {
-      final data = doc.data();
+      final data = plainData(doc);
       final clientId = data['client_id'];
 
       // Fetch client details
@@ -113,7 +148,7 @@ class ServiceRequestService {
         try {
           final clientDoc = await _db.collection('users').doc(clientId).get();
           if (clientDoc.exists) {
-            data['client'] = clientDoc.data();
+            data['client'] = docToMap(clientDoc);
           }
         } catch (e) {
           debugPrint('Error fetching client data: $e');
@@ -132,7 +167,7 @@ class ServiceRequestService {
   Future<ServiceRequest?> getServiceRequestDetails(String requestId) async {
     final snap = await _db.collection('serviceRequests').doc(requestId).get();
     if (!snap.exists) return null;
-    return ServiceRequest.fromMap(snap.data()!, snap.id);
+    return ServiceRequest.fromMap(plainData(snap), snap.id);
   }
 
   // -------------------------
@@ -383,7 +418,7 @@ class ServiceRequestService {
 
     for (final doc in snap.docs) {
       try {
-        final data = doc.data();
+        final data = plainData(doc);
 
         // Skip jobs that already have a mechanic assigned
         if (data['mechanic_id'] != null &&
@@ -458,7 +493,7 @@ class ServiceRequestService {
 
     for (final doc in snap.docs) {
       try {
-        final data = doc.data();
+        final data = plainData(doc);
 
         // 1. Filter user_type (case-insensitive check for mechanic)
         final rawUserType =
@@ -484,10 +519,7 @@ class ServiceRequestService {
         double? lng;
 
         final locData = data['location'];
-        if (locData is GeoPoint) {
-          lat = locData.latitude;
-          lng = locData.longitude;
-        } else if (locData is Map) {
+        if (locData is Map) {
           final latVal = locData['lat'] ?? locData['latitude'];
           final lngVal = locData['lng'] ?? locData['longitude'];
           if (latVal != null) lat = double.tryParse(latVal.toString());
@@ -523,20 +555,9 @@ class ServiceRequestService {
         int reviewCount = 0;
 
         try {
-          final reviewsSnap = await _db
-              .collection('reviews')
-              .where('mechanic_id', isEqualTo: doc.id)
-              .get();
-
-          if (reviewsSnap.docs.isNotEmpty) {
-            final ratings = reviewsSnap.docs
-                .map((r) => (r.data()['rating'] as num?)?.toDouble() ?? 0.0)
-                .toList();
-            averageRating = ratings.isEmpty
-                ? 0.0
-                : ratings.reduce((a, b) => a + b) / ratings.length;
-            reviewCount = reviewsSnap.docs.length;
-          }
+          final r = await ReviewService().getMechanicRating(doc.id);
+          averageRating = r.average;
+          reviewCount = r.count;
         } catch (e) {
           debugPrint(
               'getNearbyMechanics: Review fetch failed for ${doc.id}: $e');
@@ -546,8 +567,8 @@ class ServiceRequestService {
         // mechanic with no heartbeat in 10 min as offline.
         final lastSeen = data['last_seen'];
         data['is_online'] = data['is_online'] == true &&
-            lastSeen is Timestamp &&
-            DateTime.now().difference(lastSeen.toDate()).inMinutes < 10;
+            lastSeen is DateTime &&
+            DateTime.now().difference(lastSeen).inMinutes < 10;
 
         // Ensure location map is available in standard format
         data['location'] = {
@@ -576,24 +597,6 @@ class ServiceRequestService {
     results.sort((a, b) => (a['distanceMeters'] as double)
         .compareTo(b['distanceMeters'] as double));
     return results;
-  }
-
-  // -------------------------
-  // Submit Review
-  // -------------------------
-  Future<void> submitReview({
-    required String requestId,
-    required String mechanicId,
-    required double rating,
-    required String comment,
-  }) async {
-    await _db.collection('reviews').add({
-      'service_request_id': requestId,
-      'mechanic_id': mechanicId,
-      'rating': rating,
-      'comment': comment,
-      'created_at': FieldValue.serverTimestamp(),
-    });
   }
 
   // -------------------------
@@ -626,7 +629,6 @@ class ServiceRequestService {
     final docRef = await _db.collection('serviceRequests').add(data);
     // Wait for the document to exist and read it back
     final snap = await docRef.get();
-    return ServiceRequest.fromMap(
-        snap.data() ?? data as Map<String, dynamic>, docRef.id);
+    return ServiceRequest.fromMap(plainData(snap), docRef.id);
   }
 }

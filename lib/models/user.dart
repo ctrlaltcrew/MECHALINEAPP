@@ -1,4 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 
 class User {
   final String id;
@@ -66,7 +65,7 @@ class User {
   factory User.fromMap(Map<String, dynamic> data, String docId) {
     DateTime parseDate(dynamic v) {
       if (v == null) return DateTime.now();
-      if (v is Timestamp) return v.toDate();
+      if (v is DateTime) return v;
       return DateTime.tryParse(v.toString()) ?? DateTime.now();
     }
 
@@ -77,7 +76,7 @@ class User {
       name: data['name'] ?? '',
       email: data['email'] ?? '',
       phone: data['phone'] ?? '',
-      userType: data['user_type'] ?? 'client',
+      userType: (data['user_type'] ?? data['userType'] ?? data['role'] ?? 'client').toString().toLowerCase(),
       profileImage: data['profile_image'],
       rating: data['rating'] != null
           ? double.tryParse(data['rating'].toString())
@@ -89,9 +88,9 @@ class User {
       vehicleType: data['vehicle_type'],
       vehicleModel: data['vehicle_model'],
       vehicleYear: data['vehicle_year'],
-      isOnline: data['is_online'] ?? false,
-      createdAt: parseDate(data['created_at']),
-      updatedAt: parseDate(data['updated_at']),
+      isOnline: data['is_online'] ?? data['isOnline'] ?? false,
+      createdAt: parseDate(data['created_at'] ?? data['createdAt']),
+      updatedAt: parseDate(data['updated_at'] ?? data['updatedAt']),
       shopName: data['shop_name'],
       bio: data['bio'] ?? data['about'],
       skills: data['skills'] != null ? List<String>.from(data['skills']) : null,
@@ -117,7 +116,7 @@ class User {
       totalEarnings: data['total_earnings'] != null
           ? double.tryParse(data['total_earnings'].toString())
           : null,
-      approvalStatus: data['approval_status'] ?? 'pending',
+      approvalStatus: data['approval_status'] ?? data['approvalStatus'] ?? 'pending',
     );
   }
 
@@ -168,8 +167,8 @@ class User {
       'vehicle_model': vehicleModel,
       'vehicle_year': vehicleYear,
       'is_online': isOnline,
-      'created_at': Timestamp.fromDate(createdAt),
-      'updated_at': Timestamp.fromDate(updatedAt),
+      'created_at': createdAt,
+      'updated_at': updatedAt,
       'shop_name': shopName,
       'skills': skills,
       'experience': experience,

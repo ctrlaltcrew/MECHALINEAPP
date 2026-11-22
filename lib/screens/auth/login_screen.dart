@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/screens/auth/register_screen.dart';
 import 'package:mechaline/screens/client/client_dashboard_screen.dart';
@@ -480,10 +479,6 @@ class _LoginScreenState extends State<LoginScreen> {
                   password: password.isNotEmpty ? password : null,
                   cnic: cnic.isNotEmpty ? cnic : null,
                 );
-
-                if (selectedType == AppConstants.userTypeMechanic) {
-                  await authProvider.updateProfile({'approval_status': 'approved'});
-                }
 
                 if (!mounted) return;
 

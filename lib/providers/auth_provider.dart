@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:mechaline/utils/constants.dart';
+import 'package:mechaline/services/firestore_utils.dart';
 
 class AuthProvider extends ChangeNotifier {
   final FirebaseAuth _auth = FirebaseAuth.instance;
@@ -14,6 +15,21 @@ class AuthProvider extends ChangeNotifier {
 
   User? get firebaseUser => _auth.currentUser;
   bool get isAuthenticated => firebaseUser != null;
+
+  // Screens use these instead of the Firebase user object.
+  String? get uid => firebaseUser?.uid;
+  String? get email => firebaseUser?.email;
+  String? get displayName => firebaseUser?.displayName;
+  String? get photoUrl => firebaseUser?.photoURL;
+  String? get phone => firebaseUser?.phoneNumber;
+
+  DocumentReference<Map<String, dynamic>> _userDoc(String id) =>
+      _firestore.collection('users').doc(id);
+
+  static Map<String, dynamic> get _newStamps => {
+        'created_at': FieldValue.serverTimestamp(),
+        'updated_at': FieldValue.serverTimestamp(),
+      };
 
   bool _isLoading = false;
   String? _error;
@@ -54,11 +70,9 @@ class AuthProvider extends ChangeNotifier {
         'phone': phone,
         'user_type': userType,
         'is_online': false,
-        'createdAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
       };
 
-      await _firestore.collection('users').doc(cred.user!.uid).set(profileData);
+      await _userDoc(cred.user!.uid).set({...profileData, ..._newStamps});
       _userProfile = profileData;
 
       _isLoading = false;
@@ -104,20 +118,16 @@ class AuthProvider extends ChangeNotifier {
 
       for (int attempt = 0; attempt < 3; attempt++) {
         try {
-          final doc =
-              await _firestore.collection('users').doc(user.uid).get().timeout(
+          final doc = await _userDoc(user.uid).get().timeout(
                     const Duration(seconds: 10),
                     onTimeout: () => throw Exception("Firestore timeout"),
                   );
 
           if (doc.exists) {
-            final data = doc.data();
-            if (data is Map<String, dynamic>) {
-              profileData = data;
-              debugPrint(
-                  'Login: Successfully loaded Firestore profile on attempt ${attempt + 1}');
-              break;
-            }
+            profileData = plainData(doc);
+            debugPrint(
+                'Login: Successfully loaded Firestore profile on attempt ${attempt + 1}');
+            break;
           }
         } on Exception {
           if (attempt < 2) {
@@ -138,16 +148,12 @@ class AuthProvider extends ChangeNotifier {
           'phone': '',
           'user_type': 'client', // Default to client
           'is_online': true,
-          'createdAt': FieldValue.serverTimestamp(),
-          'updatedAt': FieldValue.serverTimestamp(),
         };
 
         try {
           // Use merge: true to avoid overwriting existing data
-          await _firestore
-              .collection('users')
-              .doc(user.uid)
-              .set(defaultProfile, SetOptions(merge: true));
+          await _userDoc(user.uid)
+              .set({...defaultProfile, ..._newStamps}, SetOptions(merge: true));
           profileData = defaultProfile;
           debugPrint('Login: Default profile created/merged in Firestore');
         } catch (e) {
@@ -221,10 +227,9 @@ class AuthProvider extends ChangeNotifier {
       _error = null;
       notifyListeners();
 
-      await _firestore
-          .collection('users')
-          .doc(uid)
-          .set(updates, SetOptions(merge: true));
+      await _userDoc(uid).set(
+          {...updates, 'updated_at': FieldValue.serverTimestamp()},
+          SetOptions(merge: true));
 
       // Merge into local cached profile map if present
       _userProfile = {...?_userProfile, ...updates};
@@ -240,11 +245,34 @@ class AuthProvider extends ChangeNotifier {
   }
 
   /// GET USER DATA STREAM
-  Stream<DocumentSnapshot<Map<String, dynamic>>> get userStream {
+  Stream<Map<String, dynamic>?> get userStream {
     if (firebaseUser == null) {
       return const Stream.empty();
     }
-    return _firestore.collection('users').doc(firebaseUser!.uid).snapshots();
+    return _userDoc(firebaseUser!.uid)
+        .snapshots()
+        .map((d) => d.exists ? docToMap(d) : null);
+  }
+
+  /// Any user's profile (plain data with 'id'), or null if missing.
+  Future<Map<String, dynamic>?> getUserById(String id) async {
+    final d = await _userDoc(id).get();
+    return d.exists ? docToMap(d) : null;
+  }
+
+  /// Live profile of any user.
+  Stream<Map<String, dynamic>?> watchUser(String id) => _userDoc(id)
+      .snapshots()
+      .map((d) => d.exists ? docToMap(d) : null);
+
+  /// Heartbeat: marks the signed-in user online/offline and stamps last_seen.
+  Future<void> setOnline(bool online) async {
+    final id = uid;
+    if (id == null) return;
+    await _userDoc(id).set({
+      'is_online': online,
+      'last_seen': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
   }
 
   /// GET USER TYPE
@@ -253,17 +281,13 @@ class AuthProvider extends ChangeNotifier {
 
     for (int attempt = 0; attempt < 3; attempt++) {
       try {
-        final snap = await _firestore
-            .collection('users')
-            .doc(firebaseUser!.uid)
-            .get()
-            .timeout(
+        final snap = await _userDoc(firebaseUser!.uid).get().timeout(
               const Duration(seconds: 10),
               onTimeout: () =>
                   throw Exception('Firestore timeout getting user type'),
             );
 
-        final data = snap.data();
+        final data = snap.exists ? plainData(snap) : null;
         if (data == null) {
           if (attempt < 2) {
             debugPrint(
@@ -285,10 +309,7 @@ class AuthProvider extends ChangeNotifier {
           debugPrint('getUserType: user_type field is null or missing. Defaulting to client.');
           userType = 'client';
           try {
-            await _firestore
-                .collection('users')
-                .doc(firebaseUser!.uid)
-                .update({'user_type': 'client'});
+            await _userDoc(firebaseUser!.uid).update({'user_type': 'client'});
             _userProfile?['user_type'] = 'client';
           } catch (e) {
             debugPrint('Failed to update missing user_type to client: $e');
@@ -331,9 +352,9 @@ class AuthProvider extends ChangeNotifier {
   Future<Map<String, dynamic>?> fetchUserProfile() async {
     if (firebaseUser == null) return null;
     try {
-      final doc = await _firestore.collection('users').doc(firebaseUser!.uid).get();
+      final doc = await _userDoc(firebaseUser!.uid).get();
       if (doc.exists) {
-        _userProfile = doc.data();
+        _userProfile = plainData(doc);
         notifyListeners();
         return _userProfile;
       }
@@ -348,17 +369,13 @@ class AuthProvider extends ChangeNotifier {
     if (firebaseUser == null) return null;
 
     try {
-      final snap = await _firestore
-          .collection('users')
-          .doc(firebaseUser!.uid)
-          .get()
-          .timeout(
+      final snap = await _userDoc(firebaseUser!.uid).get().timeout(
             const Duration(seconds: 10),
             onTimeout: () =>
                 throw Exception('Firestore timeout getting user profile'),
           );
 
-      final data = snap.data();
+      final data = snap.exists ? plainData(snap) : null;
       if (data == null) {
         debugPrint('getUserProfile: Firestore document is null');
         return null;
@@ -381,10 +398,9 @@ class AuthProvider extends ChangeNotifier {
     if (firebaseUser == null) return;
 
     try {
-      final snap =
-          await _firestore.collection('users').doc(firebaseUser!.uid).get();
-      if (snap.exists && snap.data() != null) {
-        _userProfile = snap.data();
+      final snap = await _userDoc(firebaseUser!.uid).get();
+      if (snap.exists) {
+        _userProfile = plainData(snap);
         notifyListeners();
         debugPrint('Profile refreshed from Firestore');
       }
@@ -459,7 +475,7 @@ class AuthProvider extends ChangeNotifier {
       if (user == null) throw Exception('Google sign-in failed');
 
       // Check if user exists in Firestore
-      final docSnap = await _firestore.collection('users').doc(user.uid).get();
+      final docSnap = await _userDoc(user.uid).get();
 
       if (!docSnap.exists) {
         // New user - need to complete profile with user type
@@ -475,7 +491,7 @@ class AuthProvider extends ChangeNotifier {
       }
 
       // Existing user - load profile
-      _userProfile = docSnap.data();
+      _userProfile = plainData(docSnap);
       _isLoading = false;
       notifyListeners();
 
@@ -522,11 +538,11 @@ class AuthProvider extends ChangeNotifier {
         'user_type': userType,
         'cnic': cnic ?? '',
         'profile_image': user.photoURL,
-        'createdAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
+        // Mechanics always start pending; only an admin approves (bug #1).
+        if (userType == AppConstants.userTypeMechanic) 'approval_status': 'pending',
       };
 
-      await _firestore.collection('users').doc(user.uid).set(profileData);
+      await _userDoc(user.uid).set({...profileData, ..._newStamps});
       _userProfile = profileData;
 
       _isLoading = false;

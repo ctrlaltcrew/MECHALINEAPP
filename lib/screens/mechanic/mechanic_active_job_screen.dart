@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import '../../services/fare_service.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../services/service_request_service.dart';
@@ -295,14 +295,10 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
 
   Widget _buildFareSection(ServiceRequest job, ThemeProvider themeProvider) {
     final isDark = themeProvider.isDarkMode;
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('fares')
-          .where('service_request_id', isEqualTo: job.id)
-          .limit(1)
-          .snapshots(),
+    return StreamBuilder<Fare?>(
+      stream: FareService().watchFareForRequest(job.id),
       builder: (context, snapshot) {
-        if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+        if (snapshot.data == null) {
           return Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -353,9 +349,7 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
           );
         }
 
-        final fareDoc = snapshot.data!.docs.first;
-        final fare =
-            Fare.fromMap(fareDoc.data() as Map<String, dynamic>, fareDoc.id);
+        final fare = snapshot.data!;
 
         // Check if client sent a counter offer (neither confirmed)
         final isCounterOffer = !fare.mechanicConfirmed && !fare.clientConfirmed;
@@ -508,13 +502,8 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
                           onPressed: () async {
                             // Accept client's counter offer
                             try {
-                              await FirebaseFirestore.instance
-                                  .collection('fares')
-                                  .doc(fare.id)
-                                  .update({
-                                'mechanic_confirmed': true,
-                                'updated_at': FieldValue.serverTimestamp(),
-                              });
+                              await FareService().updateFare(
+                                  fare.id, {'mechanic_confirmed': true});
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
                                   content: Text('✅ Counter offer accepted'),
@@ -603,23 +592,15 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
   ) {
     final isDark = themeProvider.isDarkMode;
 
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('fares')
-          .where('service_request_id', isEqualTo: job.id)
-          .limit(1)
-          .snapshots(),
+    return StreamBuilder<Fare?>(
+      stream: FareService().watchFareForRequest(job.id),
       builder: (context, snapshot) {
         bool bothFareConfirmed = false;
         bool fareExists = false;
 
-        if (snapshot.hasData && snapshot.data!.docs.isNotEmpty) {
-          final fareDoc = snapshot.data!.docs.first;
-          final fareData = fareDoc.data() as Map<String, dynamic>;
+        if (snapshot.data != null) {
           fareExists = true;
-          final mechanicConfirmed = fareData['mechanic_confirmed'] ?? false;
-          final clientConfirmed = fareData['client_confirmed'] ?? false;
-          bothFareConfirmed = mechanicConfirmed && clientConfirmed;
+          bothFareConfirmed = snapshot.data!.isBothConfirmed;
         }
 
         return Container(
@@ -706,7 +687,7 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
   }
 
   Future<void> _startJob(ServiceRequest job, AuthProvider authProvider) async {
-    final uid = authProvider.firebaseUser?.uid;
+    final uid = authProvider.uid;
     if (uid == null) return;
 
     try {
@@ -734,7 +715,7 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
 
   Future<void> _completeJob(
       ServiceRequest job, AuthProvider authProvider) async {
-    final uid = authProvider.firebaseUser?.uid;
+    final uid = authProvider.uid;
     if (uid == null) return;
 
     try {
@@ -742,20 +723,9 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
 
       // Try to use the confirmed fare amount if both sides agreed
       try {
-        final fareSnap = await FirebaseFirestore.instance
-            .collection('fares')
-            .where('service_request_id', isEqualTo: job.id)
-            .where('mechanic_confirmed', isEqualTo: true)
-            .where('client_confirmed', isEqualTo: true)
-            .orderBy('created_at', descending: true)
-            .limit(1)
-            .get();
-
-        if (fareSnap.docs.isNotEmpty) {
-          final fareData = fareSnap.docs.first.data();
-          final fareAmount =
-              double.tryParse(fareData['amount'].toString()) ?? 0.0;
-          if (fareAmount > 0) finalCost = fareAmount;
+        final fare = await FareService().getFareForRequest(job.id);
+        if (fare != null && fare.isBothConfirmed && fare.amount > 0) {
+          finalCost = fare.amount;
         }
       } catch (e) {
         debugPrint('No confirmed fare found, using fallback cost. Error: $e');
@@ -923,7 +893,7 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
 
   Future<void> _openChat(ServiceRequest job) async {
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final mechanicId = authProvider.firebaseUser?.uid;
+    final mechanicId = authProvider.uid;
     final clientId = job.clientId;
 
     if (mechanicId == null || clientId.isEmpty) {

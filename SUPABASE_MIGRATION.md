@@ -2,7 +2,9 @@
 
 **Goal:** move auth, database and file storage from Firebase to Supabase in phases, with the app working the whole time and a way back at every step.
 
-**Golden rule:** production keeps running on Firebase until the final cutover. All rewriting happens on a branch, against a *Supabase dev project* filled with a *copy* of production data. Users only switch once, in one release, after everything has passed testing.
+**Golden rule:** the app keeps running on Firebase until the final cutover. All rewriting happens on the `supabase-migration` branch, against **one Supabase project** filled with a *copy* of the Firebase data. The import is re-run once more at cutover.
+
+**Current state (2026-11-21):** the app has no real users yet (19 Auth accounts, 15 profiles, 4 requests, 1 chat, 1 fare; no `reviews` or `payments` docs). So there is no force-update step, and old installs don't need to be blocked.
 
 ---
 
@@ -58,7 +60,7 @@ All files go into **one private bucket, `mechaline`**. Only signed-in users can 
 ### Bugs found in the current app
 
 1. **Mechanics can approve themselves.** `firestore.rules` lets users write any field on their own doc, and `login_screen.dart:485` sets `approval_status: 'approved'` on Google sign-up. Fix: delete that line (Phase 1). On Supabase, only an admin can change `approval_status`, which is enforced in the database (Phase 2).
-2. **Service request photo uploads are probably failing.** Code uploads to `service_requests/…` but `storage.rules` only allows `service_images/…`. Fixed by the new bucket's folder rules, which match the paths the code uses.
+2. **Photo, chat image and voice note uploads have never worked.** The Firebase project is on the free Spark plan and never had a Storage bucket, so every `putFile` fails. (The rules path was also wrong: `service_images/…` vs `service_requests/…`.) Fixed in Phase 4 by Supabase Storage, which the free plan includes.
 3. **Notifications go to the wrong phone.** `notifyJobAccepted(clientId: …)` etc. call `showNotification()` on the *sender's* device. There is no real push. Needs a server-side push (see Phase 6).
 4. **First-come-first-served isn't enforced today.** Accepting is a plain update, so two mechanics tapping Accept at the same moment could both "win", and the second silently overwrites the first. FCFS needs the database to decide who was first: `accept_request` assigns the job **only if it's still unassigned**, in a single statement, so exactly one mechanic succeeds.
 5. **Finding nearby mechanics downloads every user** (plus every mechanic's reviews) and filters on the phone. On Supabase, use a PostGIS query that returns only mechanics within 30 km.
@@ -71,13 +73,13 @@ All files go into **one private bucket, `mechaline`**. Only signed-in users can 
 Each phase ends with a **gate**: the checklist in §5 passes on two real phones (one client, one mechanic) before the next phase starts.
 
 ### Phase 0: Prep (no user impact)
-- Commit current work. Create branch `supabase-migration`.
-- Create two Supabase projects: **dev** and **prod**. Same region as most users (closest to Pakistan: Mumbai `ap-south-1`).
-- Install the Supabase CLI and keep the schema in `supabase/migrations/*.sql` (version-controlled, so dev and prod stay identical).
-- **Ship a force-update check to production now** (small Firebase-only release): the app reads a `min_version` value at startup and blocks old versions with an "Update the app" screen. Without this, old installs would keep writing to Firebase after cutover. *This is the most important step for "nothing breaks".*
-- Write a one-off export script (Node, using `firebase-admin`) that dumps every collection and Auth user to JSON. Run it against prod to get a copy for dev.
+- ✅ Branch `supabase-migration` created.
+- ✅ Export script `scripts/export_firebase.js` written and run (2026-11-20). Firebase did not return password hashes.
+- Create **one** Supabase project in Mumbai (`ap-south-1`).
+- Install the Supabase CLI and keep the schema in `supabase/migrations/*.sql` (version-controlled).
+- ~~Force-update check~~: dropped, because there are no real users to block.
 
-**Gate:** force-update screen works (test by raising `min_version`). Export script produces complete JSON.
+**Gate:** Supabase project exists, CLI installed.
 
 ### Phase 1: Clean up the code while still on Firebase (no backend change)
 Screens currently call Firestore directly, so swapping the backend would mean editing every screen twice. First, move **every** Firestore/Storage/Auth call out of screens into the existing services:
@@ -97,11 +99,20 @@ Rules for this phase:
 - After this phase, `grep -r "cloud_firestore\|firebase_storage" lib/screens lib/models` must return nothing.
 - Fix bugs #2 and #6 here (they're Firebase-side too).
 
-This phase ships to production as a normal release. It's a pure refactor, so users should notice nothing.
+It's a pure refactor, so the app should behave exactly the same.
 
-**Gate:** full checklist (§5) passes on production Firebase. The grep above is empty.
+**Status (2026-11-22): code done, phone testing pending.**
+- Grep gate is empty. New: `fare_service.dart`, `review_service.dart`, `firestore_utils.dart` (Timestamp → DateTime, GeoPoint → {lat,lng}).
+- Deviation: where a screen already read raw maps (dashboards, chat lists, history), the service returns **plain maps with an `id` key** instead of a model. They contain no Firestore types, so Phase 4 only changes the services. Converting those screens to models can happen later.
+- `AuthProvider` exposes `uid`, `email`, `displayName`, `photoUrl`, `phone`, `getUserById`, `watchUser`, `setOnline`. Screens no longer touch the Firebase user.
+- Bugs fixed: #1 (Google sign-up self-approval removed; mechanics saved as `pending`), #2 (`storage.rules` path corrected, but there is no Firebase bucket to deploy it to, see bug #2), #6 on the write side (`created_at`/`updated_at` everywhere, fares no longer use `timestamp`; the `User` model reads old name variants).
+- Also fixed along the way: the confirmed fare was never used as the final cost (query sorted on a field fares didn't have); the client spending breakdown read `total_cost` instead of `final_cost`; chat avatars and read receipts read the wrong field names.
+- Deleted dead code: `chat_provider.dart`, `AuthProvider.register`, `mechanic_active_job_screen.dart.backup`.
+- Still a known gap until Phase 2: missing `approval_status` is treated as approved by job/Explore filters (unchanged behaviour).
 
-### Phase 2: Supabase schema, security and data copy (dev only)
+**Gate:** checklist (§5) passes on Firebase, **except photos, chat images and voice notes** (no Firebase bucket; tested after Phase 4). The grep above is empty.
+
+### Phase 2: Supabase schema, security and data copy 
 Write `supabase/migrations/001_init.sql`. Outline:
 
 ```sql
@@ -171,22 +182,22 @@ create table service_requests (
 **Data import script** (Node, reads Phase 0 JSON, writes with the service-role key):
 1. Import Auth users first (see Phase 3). Build a map `firebase_uid → new uuid`.
 2. Insert profiles, then requests, fares, chats, messages, reviews, payments, rewriting every `*_id` through the map and normalising field names (bug #6).
-3. Copy every storage file into the `mechaline` bucket under the same folder path, and store the **path** in `image_url`/`voice_url`/`images[]`/`profile_image`. Move existing `service_images/…` files (if any) to `service_requests/…`.
+3. No files to copy: Firebase never had a Storage bucket. Keep `profile_image` as is when it's an external URL (e.g. Google avatar); new uploads store the bucket **path**.
 4. Print row counts per table next to Firestore doc counts. They must match.
 
-Make the script **re-runnable** (wipe and reload), because it runs on dev many times and once more at cutover.
+Make the script **re-runnable** (wipe and reload), because it runs many times during development and once more at cutover.
 
 **Gate:** counts match. Security tests pass. Each of these must fail: as user A, read user B's chat or chat files; read the bucket while signed out; a mechanic approving themselves; a non-admin calling `set_mechanic_approval`; accepting a job already taken; accepting someone else's direct request.
 
-### Phase 3: Auth (dev)
-- Use Supabase's Firebase Auth migration tool (`supabase-community/firebase-to-supabase`, auth section). It imports users **with their Firebase password hashes**, so email users keep their passwords. Confirm this works with a test account before relying on it.
+### Phase 3: Auth
+- Import Auth users by email (and Google identity) **without passwords**: the export returned no hashes, and there are no real users. Email users sign in with "Forgot password" once. Google users sign in as before (matched by email).
 - Google sign-in: keep `google_sign_in` (with `forceAccountChooser` behaviour from commit c22c2b2), then call `supabase.auth.signInWithIdToken(provider: google, idToken, accessToken)`. Add the Android/Web client IDs in the Supabase dashboard → Auth → Google.
 - Rewrite `auth_service.dart` and the auth parts of `auth_provider.dart`: register, login, Google, `completeGoogleSignUp`, reset password (Supabase sends the email; set the redirect URL), logout, the missing-phone prompt.
 - `firebaseUser?.uid` → `supabase.auth.currentUser?.id` everywhere (all through `AuthProvider` after Phase 1).
 
-**Gate:** checklist §5 A (accounts) on dev, including an imported old email user and an imported old Google user.
+**Gate:** checklist §5 A (accounts) including an imported old email user and an imported old Google user.
 
-### Phase 4: Data and realtime (dev), one domain at a time
+### Phase 4: Data and realtime one domain at a time
 Rewrite each service's internals with `supabase_flutter`. Screens don't change (that's the point of Phase 1). Order matters, because each depends on the previous one:
 
 1. **Profiles**: `auth_provider` profile read/update, mechanic profile/KYC save (shop location → `shop_location`), heartbeat → `last_seen`.
@@ -210,18 +221,16 @@ Firestore → Supabase cheat sheet:
 | `FieldValue.serverTimestamp()` | column default `now()` / trigger |
 | `storage.ref(path).putFile()` + `getDownloadURL()` | `storage.from('mechaline').upload(path, file)`, save `path`; show with `createSignedUrl(path, 3600)` (cache it with `cached_network_image`) |
 
-**Gate after each domain:** the matching part of §5 passes on dev. Commit after each domain.
+**Gate after each domain:** the matching part of §5 passes. Commit after each domain.
 
-### Phase 5: Cutover (production)
-1. Build the Supabase release (`flutter build appbundle`) pointing at **prod** Supabase. Upload to Play Console but don't release yet.
-2. Pick a low-traffic window and announce a short maintenance period (~1 hour).
-3. Set Firestore and Storage rules to **read-only** (deploy rules with all writes denied). Old apps can still read but can't write anything that would be lost.
-4. Run the export → import scripts against prod. Check row counts.
-5. Smoke-test §5 on prod with internal accounts.
-6. Release the new app version. Raise `min_version` so old versions are forced to update.
+### Phase 5: Cutover
+1. Set Firestore rules to **read-only** (all writes denied).
+2. Re-run the export → import scripts (wipe and reload the Supabase project). Check row counts.
+3. Smoke-test §5 with internal accounts.
+4. Merge `supabase-migration` into `main` and release the new app version when Play Console publishing is possible.
 7. Watch Supabase logs/errors for 48 hours.
 
-**Rollback:** until step 6, nothing user-facing has changed; just restore the old Firestore rules. After step 6: lower `min_version`, restore the Firestore rules, and use the previous release. Data created on Supabase after cutover would need copying back, so decide within the first few hours.
+**Rollback:** restore the old Firestore rules and keep using the previous build.
 
 ### Phase 6: Notifications and cleanup
 - **Push notifications** (bug #3, agreed fix): Supabase has no push service of its own. Keep `firebase_core` + add `firebase_messaging` for **FCM push only** (Firebase stays only as the push carrier, with no data in it). Steps:
@@ -322,7 +331,7 @@ Firestore → Supabase cheat sheet:
 
 | Phase | Estimate |
 |---|---|
-| 0 Prep + force update | 2–3 days |
+| 0 Prep | done |
 | 1 Move Firestore calls into services | 5–7 days |
 | 2 Schema, RLS, RPCs, import script | 4–6 days |
 | 3 Auth | 2–3 days |

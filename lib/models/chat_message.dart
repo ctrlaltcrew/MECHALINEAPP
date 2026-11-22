@@ -1,4 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 
 class ChatMessage {
   final String id;
@@ -33,9 +32,7 @@ class ChatMessage {
   factory ChatMessage.fromMap(Map<String, dynamic> data, String docId) {
     final ts = data['created_at'] ?? data['timestamp']; // handle both cases
     DateTime created;
-    if (ts is Timestamp) {
-      created = ts.toDate();
-    } else if (ts is DateTime) {
+    if (ts is DateTime) {
       created = ts;
     } else {
       created = DateTime.tryParse(ts?.toString() ?? '') ?? DateTime.now();
@@ -51,7 +48,7 @@ class ChatMessage {
       voiceUrl: data['voice_url'],
       voiceDuration: data['voice_duration'],
       type: data['type'] ?? 'text',
-      isRead: data['is_read'] ?? false,
+      isRead: data['is_read'] ?? data['read'] ?? false,
       createdAt: created,
     );
   }
@@ -70,7 +67,7 @@ class ChatMessage {
       'message': message,
       'image_url': imageUrl,
       'is_read': isRead,
-      'created_at': Timestamp.fromDate(createdAt),
+      'created_at': createdAt,
     };
   }
 

@@ -5,7 +5,7 @@ import 'dart:math' as math;
 import 'package:http/http.dart' as http;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:mechaline/services/fare_service.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:intl/intl.dart';
@@ -86,7 +86,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
 
   Future<void> _initData() async {
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final uid = authProvider.firebaseUser?.uid;
+    final uid = authProvider.uid;
     final userType = await authProvider.getUserType();
 
     try {
@@ -174,31 +174,25 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                   ),
                   Consumer<AuthProvider>(
                     builder: (context, authProvider, _) {
-                      final uid = authProvider.firebaseUser?.uid;
+                      final uid = authProvider.uid;
                       if (uid == null) return const SizedBox.shrink();
 
-                      return StreamBuilder<QuerySnapshot>(
-                        stream: FirebaseFirestore.instance
-                            .collection('serviceRequests')
-                            .where('client_id', isEqualTo: uid)
-                            .snapshots(),
+                      return StreamBuilder<List<Map<String, dynamic>>>(
+                        stream: ServiceRequestService().watchRequests(clientId: uid),
                         builder: (context, requestSnapshot) {
-                          return StreamBuilder<QuerySnapshot>(
-                            stream: FirebaseFirestore.instance
-                                .collection('fares')
-                                .snapshots(),
+                          return StreamBuilder<List<Map<String, dynamic>>>(
+                            stream: FareService().watchClientFares(uid),
                             builder: (context, fareSnapshot) {
                               bool hasPendingFareReview = false;
 
                               if (requestSnapshot.hasData &&
                                   fareSnapshot.hasData &&
-                                  requestSnapshot.data!.docs.isNotEmpty) {
-                                final clientRequestIds = requestSnapshot.data!.docs
-                                    .map((d) => d.id)
+                                  requestSnapshot.data!.isNotEmpty) {
+                                final clientRequestIds = requestSnapshot.data!
+                                    .map((d) => d['id'])
                                     .toSet();
 
-                                for (var doc in fareSnapshot.data!.docs) {
-                                  final data = doc.data() as Map<String, dynamic>;
+                                for (final data in fareSnapshot.data!) {
                                   final reqId = data['service_request_id'];
                                   if (clientRequestIds.contains(reqId)) {
                                     final clientConfirmed =
@@ -240,9 +234,9 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                                   ],
                                 ),
                                 onPressed: () {
-                                  if (authProvider.firebaseUser != null) {
+                                  if (authProvider.isAuthenticated) {
                                     _showServiceRequestsSelector(
-                                        context, authProvider.firebaseUser!.uid);
+                                        context, authProvider.uid!);
                                   }
                                 },
                                 tooltip: hasPendingFareReview
@@ -372,9 +366,9 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                             final authProvider = Provider.of<AuthProvider>(
                                 context,
                                 listen: false);
-                            if (authProvider.firebaseUser != null) {
+                            if (authProvider.isAuthenticated) {
                               _showServiceRequestsSelector(
-                                  context, authProvider.firebaseUser!.uid);
+                                  context, authProvider.uid!);
                             }
                           },
                           icon: const Icon(Icons.list_alt,
@@ -714,7 +708,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
 
     return Consumer<AuthProvider>(
       builder: (context, authProvider, _) {
-        final uid = authProvider.firebaseUser?.uid;
+        final uid = authProvider.uid;
 
         return FutureBuilder<Map<String, dynamic>?>(
           future: authProvider.getUserProfile().catchError((e) {
@@ -723,7 +717,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
           }),
           builder: (context, snapshot) {
             final fullName = snapshot.data?['name'] ??
-                authProvider.firebaseUser?.displayName ??
+                authProvider.displayName ??
                 'John';
             final firstName = fullName.trim().isNotEmpty
                 ? fullName.trim().split(' ').first
@@ -796,36 +790,29 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                 ),
                 // Top Right Action Buttons: Dollar Sign Corner & Bell Corner
                 if (uid != null)
-                  StreamBuilder<QuerySnapshot>(
-                    stream: FirebaseFirestore.instance
-                        .collection('serviceRequests')
-                        .where('client_id', isEqualTo: uid)
-                        .snapshots(),
+                  StreamBuilder<List<Map<String, dynamic>>>(
+                    stream: ServiceRequestService().watchRequests(clientId: uid),
                     builder: (context, requestSnapshot) {
-                      return StreamBuilder<QuerySnapshot>(
-                        stream: FirebaseFirestore.instance
-                            .collection('fares')
-                            .snapshots(),
+                      return StreamBuilder<List<Map<String, dynamic>>>(
+                        stream: FareService().watchClientFares(uid),
                         builder: (context, fareSnapshot) {
                           bool hasPendingFareReview = false;
                           int activeRequestCount = 0;
 
                           if (requestSnapshot.hasData) {
-                            final docs = requestSnapshot.data!.docs;
+                            final docs = requestSnapshot.data!;
                             final clientRequestIds =
-                                docs.map((d) => d.id).toSet();
+                                docs.map((d) => d['id']).toSet();
 
                             activeRequestCount = docs.where((d) {
-                              final st =
-                                  (d.data() as Map<String, dynamic>)['status'];
+                              final st = d['status'];
                               return st == 'pending' ||
                                   st == 'accepted' ||
                                   st == 'in_progress';
                             }).length;
 
                             if (fareSnapshot.hasData) {
-                              for (var doc in fareSnapshot.data!.docs) {
-                                final data = doc.data() as Map<String, dynamic>;
+                              for (final data in fareSnapshot.data!) {
                                 final reqId = data['service_request_id'];
                                 if (clientRequestIds.contains(reqId)) {
                                   final clientConfirmed =
@@ -3118,7 +3105,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
   Future<void> _chatWithMechanic(app_models.User mechanic) async {
     try {
       final authProvider = Provider.of<AuthProvider>(context, listen: false);
-      final clientId = authProvider.firebaseUser?.uid;
+      final clientId = authProvider.uid;
 
       if (clientId == null) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -3272,28 +3259,23 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
               ),
               const Divider(),
               Expanded(
-                child: StreamBuilder<QuerySnapshot>(
-                  stream: FirebaseFirestore.instance
-                      .collection('serviceRequests')
-                      .where('client_id', isEqualTo: clientId)
-                      .snapshots(),
+                child: StreamBuilder<List<Map<String, dynamic>>>(
+                  stream: ServiceRequestService().watchRequests(clientId: clientId),
                   builder: (context, snapshot) {
                     if (snapshot.connectionState == ConnectionState.waiting) {
                       return const Center(child: CircularProgressIndicator());
                     }
-                    if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                    if (!snapshot.hasData || snapshot.data!.isEmpty) {
                       return const Center(
                         child: Text('No service requests found'),
                       );
                     }
 
                     // Sort from most recent to oldest
-                    final docs = snapshot.data!.docs.toList();
+                    final docs = snapshot.data!.toList();
                     docs.sort((a, b) {
-                      final aData = a.data() as Map<String, dynamic>;
-                      final bData = b.data() as Map<String, dynamic>;
-                      final aTime = aData['created_at'] as Timestamp?;
-                      final bTime = bData['created_at'] as Timestamp?;
+                      final aTime = a['created_at'] as DateTime?;
+                      final bTime = b['created_at'] as DateTime?;
                       if (aTime == null || bTime == null) return 0;
                       return bTime.compareTo(aTime);
                     });
@@ -3302,13 +3284,11 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                       itemCount: docs.length,
                       separatorBuilder: (_, __) => const SizedBox(height: 8),
                       itemBuilder: (context, index) {
-                        final doc = docs[index];
-                        final data = doc.data() as Map<String, dynamic>;
+                        final data = docs[index];
                         final title = data['problem_description'] ??
                             'Service Request';
                         final status = data['status'] ?? 'pending';
-                        final createdAt =
-                            (data['created_at'] as Timestamp?)?.toDate();
+                        final createdAt = data['created_at'] as DateTime?;
                         final dateStr = createdAt != null
                             ? DateFormat('MMM dd, yyyy • hh:mm a')
                                 .format(createdAt)

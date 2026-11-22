@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:mechaline/models/chat_message.dart';
+import 'package:mechaline/services/firestore_utils.dart';
 
 class ChatService {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
@@ -43,6 +44,30 @@ class ChatService {
     return docRef.id;
   }
 
+  /// Live chats the user takes part in (plain maps with 'id').
+  Stream<List<Map<String, dynamic>>> watchUserChats(String uid) => _db
+      .collection('chats')
+      .where('participants', arrayContains: uid)
+      .snapshots()
+      .map(docsToMaps);
+
+  /// Live newest message of a chat, or null.
+  Stream<Map<String, dynamic>?> watchLastMessage(String chatId) => _db
+      .collection('chats')
+      .doc(chatId)
+      .collection('messages')
+      .orderBy('timestamp', descending: true)
+      .limit(1)
+      .snapshots()
+      .map((s) => s.docs.isEmpty ? null : docToMap(s.docs.first));
+
+  /// The other participant of a chat, or null.
+  Future<String?> getOtherParticipantId(String chatId, String myUid) async {
+    final doc = await _db.collection('chats').doc(chatId).get();
+    final participants = List<String>.from(doc.data()?['participants'] ?? []);
+    return participants.where((id) => id != myUid).firstOrNull;
+  }
+
   /// Stream messages for a chatId
   Stream<List<ChatMessage>> getMessagesByChat(String chatId) {
     return _db
@@ -52,7 +77,7 @@ class ChatService {
         .orderBy('timestamp', descending: false)
         .snapshots()
         .map((snap) => snap.docs
-            .map((doc) => ChatMessage.fromMap(doc.data(), doc.id))
+            .map((doc) => ChatMessage.fromMap(plainData(doc), doc.id))
             .toList());
   }
 

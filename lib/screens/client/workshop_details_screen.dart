@@ -78,7 +78,7 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
   Future<void> _handleChatNow() async {
     if (widget.workshop == null) return;
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final uid = authProvider.firebaseUser?.uid;
+    final uid = authProvider.uid;
 
     if (uid == null) {
       ScaffoldMessenger.of(context).showSnackBar(

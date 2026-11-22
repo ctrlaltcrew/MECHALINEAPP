@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:mechaline/services/fare_service.dart';
 import 'package:provider/provider.dart';
 import 'package:mechaline/models/service_request.dart';
 import 'package:mechaline/models/fare.dart';
@@ -51,14 +51,9 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
 
   Future<void> _loadFare() async {
     try {
-      final snap = await FirebaseFirestore.instance
-          .collection('fares')
-          .where('service_request_id', isEqualTo: widget.serviceRequest.id)
-          .limit(1)
-          .get();
+      final fare = await FareService().getFareForRequest(widget.serviceRequest.id);
 
-      if (snap.docs.isNotEmpty) {
-        final fare = Fare.fromMap(snap.docs.first.data(), snap.docs.first.id);
+      if (fare != null) {
         setState(() {
           _currentFare = fare;
           _amountController.text = fare.amount.toString();
@@ -75,16 +70,13 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
       final mechanicId = widget.serviceRequest.mechanicId;
       if (mechanicId == null) return;
 
-      final mechanicDoc = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(mechanicId)
-          .get();
+      final mechanicData =
+          await Provider.of<AuthProvider>(context, listen: false)
+              .getUserById(mechanicId);
+      if (mechanicData == null) return;
 
-      if (!mechanicDoc.exists) return;
-
-      final mechanicData = mechanicDoc.data();
-      final mechanicLat = mechanicData?['location']?['latitude'] as double?;
-      final mechanicLon = mechanicData?['location']?['longitude'] as double?;
+      final mechanicLat = mechanicData['location']?['latitude'] as double?;
+      final mechanicLon = mechanicData['location']?['longitude'] as double?;
 
       if (mechanicLat != null && mechanicLon != null) {
         _distanceInKm = FareCalculator.calculateDistance(
@@ -140,7 +132,7 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
 
     try {
       final authProvider = Provider.of<AuthProvider>(context, listen: false);
-      final uid = authProvider.firebaseUser?.uid;
+      final uid = authProvider.uid;
       if (uid == null) throw Exception('User not authenticated');
 
       // Determine IDs based on role
@@ -155,35 +147,15 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
         throw Exception('Missing mechanic or client ID');
       }
 
-      final fareData = {
-        'service_request_id': widget.serviceRequest.id,
-        'amount': amount,
-        'description': description,
-        'mechanic_id': mechanicId,
-        'client_id': clientId,
-        'mechanic_confirmed': widget.isMechanic,
-        'client_confirmed': !widget.isMechanic,
-        'timestamp': FieldValue.serverTimestamp(),
-      };
-
-      if (_currentFare == null) {
-        // Create new fare
-        await FirebaseFirestore.instance.collection('fares').add(fareData);
-      } else {
-        // Update existing fare - only update confirmation fields and amount/description
-        await FirebaseFirestore.instance
-            .collection('fares')
-            .doc(_currentFare!.id)
-            .update({
-          'amount': amount,
-          'description': description,
-          'mechanic_confirmed':
-              widget.isMechanic || _currentFare!.mechanicConfirmed,
-          'client_confirmed':
-              !widget.isMechanic || _currentFare!.clientConfirmed,
-          'timestamp': FieldValue.serverTimestamp(),
-        });
-      }
+      await FareService().submitFare(
+        serviceRequestId: widget.serviceRequest.id,
+        mechanicId: mechanicId,
+        clientId: clientId,
+        amount: amount,
+        description: description,
+        byMechanic: widget.isMechanic,
+        existing: _currentFare,
+      );
 
       await _loadFare();
 

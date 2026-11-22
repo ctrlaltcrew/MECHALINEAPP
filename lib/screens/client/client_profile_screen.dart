@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import 'package:firebase_auth/firebase_auth.dart' hide AuthProvider;
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/providers/theme_provider.dart';
 import 'package:mechaline/utils/constants.dart';
@@ -9,7 +8,8 @@ import 'package:mechaline/utils/app_routes.dart';
 import 'package:mechaline/services/location_service.dart';
 import 'package:mechaline/screens/client/client_payment_history_screen.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:mechaline/services/payment_service.dart';
+import 'package:mechaline/services/service_request_service.dart';
 import 'package:image_picker/image_picker.dart';
 import 'dart:io';
 
@@ -141,7 +141,6 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
           },
         'notifications_enabled': _notificationsEnabled,
         'user_type': 'client',
-        'updatedAt': FieldValue.serverTimestamp(),
       };
 
       await authProvider.updateProfile(updates);
@@ -176,10 +175,10 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
 
     final profile = authProvider.userProfile;
     final displayName = profile?['name']?.toString() ??
-        authProvider.firebaseUser?.displayName ??
+        authProvider.displayName ??
         'Ali Hamza';
-    final displayEmail = authProvider.firebaseUser?.email ?? 'alihamza@gmail.com';
-    final uid = authProvider.firebaseUser?.uid;
+    final displayEmail = authProvider.email ?? 'alihamza@gmail.com';
+    final uid = authProvider.uid;
     final profileImgUrl = profile?['profileImage'] ?? profile?['avatar'] as String?;
 
     return Scaffold(
@@ -748,7 +747,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
 
   void _showSecurityDialog(BuildContext context, bool isDarkMode) {
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final email = authProvider.firebaseUser?.email ?? '';
+    final email = authProvider.email ?? '';
 
     showDialog(
       context: context,
@@ -778,8 +777,9 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
               onPressed: () async {
                 if (email.isNotEmpty) {
                   try {
-                    await FirebaseAuth.instance
-                        .sendPasswordResetEmail(email: email);
+                    if (!await authProvider.resetPassword(email)) {
+                      throw Exception(authProvider.error ?? 'Could not send email');
+                    }
                     if (context.mounted) {
                       Navigator.pop(context);
                       ScaffoldMessenger.of(context).showSnackBar(
@@ -919,17 +919,14 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
   }
 
   Stream<Map<String, dynamic>> _getClientStats(String clientId) {
-    return FirebaseFirestore.instance
-        .collection('serviceRequests')
-        .where('client_id', isEqualTo: clientId)
-        .snapshots()
-        .asyncMap((snapshot) async {
+    return ServiceRequestService()
+        .watchRequests(clientId: clientId)
+        .asyncMap((docs) async {
       int completed = 0;
       int active = 0;
       double calculatedSpent = 0.0;
 
-      for (var doc in snapshot.docs) {
-        final data = doc.data();
+      for (final data in docs) {
         final status = data['status'];
 
         if (status == 'completed') {
@@ -947,15 +944,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
 
       double totalSpent = 0.0;
       try {
-        final userDoc = await FirebaseFirestore.instance
-            .collection('users')
-            .doc(clientId)
-            .get();
-        if (userDoc.exists) {
-          totalSpent = double.tryParse(
-                  userDoc.data()?['total_spent']?.toString() ?? '0') ??
-              0.0;
-        }
+        totalSpent = await PaymentService().getClientTotalSpent(clientId);
 
         if (totalSpent == 0.0 && calculatedSpent > 0.0) {
           totalSpent = calculatedSpent;
@@ -1179,7 +1168,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
 
   void _showSpendingBreakdownDialog(BuildContext context, bool isDarkMode) {
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final uid = authProvider.firebaseUser?.uid;
+    final uid = authProvider.uid;
 
     if (uid == null) return;
 
@@ -1270,7 +1259,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
 
   void _showActiveRequestsDialog(BuildContext context, bool isDarkMode) {
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final uid = authProvider.firebaseUser?.uid;
+    final uid = authProvider.uid;
 
     if (uid == null) return;
 
@@ -1285,18 +1274,15 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
             fontWeight: FontWeight.bold,
           ),
         ),
-        content: StreamBuilder<QuerySnapshot>(
-          stream: FirebaseFirestore.instance
-              .collection('serviceRequests')
-              .where('client_id', isEqualTo: uid)
-              .where('status',
-                  whereIn: ['pending', 'accepted', 'in_progress']).snapshots(),
+        content: StreamBuilder<List<Map<String, dynamic>>>(
+          stream: ServiceRequestService().watchRequests(
+              clientId: uid, statuses: ['pending', 'accepted', 'in_progress']),
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
               return const Center(child: CircularProgressIndicator());
             }
 
-            if (snapshot.data?.docs.isEmpty ?? true) {
+            if (snapshot.data?.isEmpty ?? true) {
               return Text(
                 'No active requests',
                 style: TextStyle(
@@ -1308,9 +1294,8 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
             return SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                children: snapshot.data!.docs.map((doc) {
-                  final data = doc.data() as Map<String, dynamic>;
-                  final docId = doc.id;
+                children: snapshot.data!.map((data) {
+                  final String docId = data['id'];
                   final status = data['status'] ?? 'pending';
                   final serviceType = data['service_type'] ?? 'Service';
                   final mechanicName =
@@ -1443,12 +1428,9 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
   }
 
   Stream<Map<String, dynamic>> _getSpendingBreakdown(String clientId) {
-    return FirebaseFirestore.instance
-        .collection('serviceRequests')
-        .where('client_id', isEqualTo: clientId)
-        .where('status', isEqualTo: 'completed')
-        .snapshots()
-        .asyncMap((snapshot) async {
+    return ServiceRequestService()
+        .watchRequests(clientId: clientId, statuses: ['completed'])
+        .asyncMap((docs) async {
       final now = DateTime.now();
       final today = DateTime(now.year, now.month, now.day);
       final yesterday = today.subtract(const Duration(days: 1));
@@ -1460,18 +1442,18 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
       double lastWeekSpent = 0;
       double lastMonthSpent = 0;
 
-      for (var doc in snapshot.docs) {
-        final data = doc.data();
-        final amount = data['total_cost'] is String
-            ? double.tryParse(data['total_cost'] as String) ?? 0.0
-            : (data['total_cost'] as num?)?.toDouble() ?? 0.0;
+      for (final data in docs) {
+        // Requests store the paid amount in final_cost (total_cost is never written).
+        final amount = double.tryParse(
+                '${data['final_cost'] ?? data['total_cost'] ?? 0}') ??
+            0.0;
 
-        final completedAt = data['completed_at'] as Timestamp?;
+        final completedAt = data['completed_at'] as DateTime?;
         if (completedAt != null) {
           final completedDate = DateTime(
-            completedAt.toDate().year,
-            completedAt.toDate().month,
-            completedAt.toDate().day,
+            completedAt.year,
+            completedAt.month,
+            completedAt.day,
           );
 
           if (completedDate == today) {
@@ -1533,14 +1515,9 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
 
   Future<void> _cancelServiceRequest(String requestId) async {
     try {
-      await FirebaseFirestore.instance
-          .collection('serviceRequests')
-          .doc(requestId)
-          .update({
-        'status': 'cancelled',
-        'cancelled_at': FieldValue.serverTimestamp(),
-        'cancelled_by': 'client',
-      });
+      await ServiceRequestService().updateRequestFields(
+          requestId, {'status': 'cancelled', 'cancelled_by': 'client'},
+          stampField: 'cancelled_at');
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

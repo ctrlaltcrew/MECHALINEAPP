@@ -11,7 +11,8 @@ import 'package:mechaline/services/location_service.dart';
 import 'package:mechaline/services/payment_service.dart';
 import 'package:mechaline/screens/mechanic/mechanic_earnings_screen.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:mechaline/services/review_service.dart';
+import 'package:mechaline/services/service_request_service.dart';
 import 'package:image_picker/image_picker.dart';
 import 'dart:io';
 
@@ -166,14 +167,12 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
             'lng': _pickedLocation!.longitude,
             'latitude': _pickedLocation!.latitude,
             'longitude': _pickedLocation!.longitude,
-            'updated_at': FieldValue.serverTimestamp(),
           },
         'is_available': _isAvailable,
         'is_online': _isAvailable,
         'skills': _selectedSkills,
         'offers_cargo': _offersCargo,
         'user_type': 'mechanic',
-        'updatedAt': FieldValue.serverTimestamp(),
       };
 
       await authProvider.updateProfile(updates);
@@ -238,16 +237,15 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
     final themeProvider = Provider.of<ThemeProvider>(context);
     final isDarkMode = themeProvider.isDarkMode;
 
-    final firebaseUser = authProvider.firebaseUser;
     final profile = authProvider.userProfile;
     final displayMechanic = widget.mechanic;
     final displayName = displayMechanic?.name ??
         profile?['name']?.toString() ??
-        firebaseUser?.displayName ??
+        authProvider.displayName ??
         'Mechanic';
-    final displayEmail = displayMechanic?.email ?? firebaseUser?.email ?? '';
+    final displayEmail = displayMechanic?.email ?? authProvider.email ?? '';
     final displayPhone =
-        displayMechanic?.phone ?? firebaseUser?.phoneNumber ?? 'Not provided';
+        displayMechanic?.phone ?? authProvider.phone ?? 'Not provided';
 
     // For viewing other mechanic's profile
     if (displayMechanic != null) {
@@ -255,7 +253,7 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
           displayEmail, displayPhone, isDarkMode, authProvider);
     }
 
-    final uid = firebaseUser?.uid;
+    final uid = authProvider.uid;
 
     // Own profile - clean drawer-style layout
     return Scaffold(
@@ -962,11 +960,9 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
   }
 
   Stream<Map<String, dynamic>> _getMechanicStats(String mechanicId) {
-    return FirebaseFirestore.instance
-        .collection('serviceRequests')
-        .where('mechanic_id', isEqualTo: mechanicId)
-        .snapshots()
-        .asyncMap((snapshot) async {
+    return ServiceRequestService()
+        .watchRequests(mechanicId: mechanicId)
+        .asyncMap((docs) async {
       int completed = 0;
       int activeJobs = 0;
       double calculatedEarnings = 0.0;
@@ -976,8 +972,7 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
       final todayStart = DateTime(now.year, now.month, now.day);
       final todayEnd = todayStart.add(const Duration(days: 1));
 
-      for (var doc in snapshot.docs) {
-        final data = doc.data();
+      for (final data in docs) {
         final status = data['status'];
         if (status == 'completed') {
           completed++;
@@ -989,8 +984,8 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
           final completedAt = data['completed_at'];
           if (completedAt != null) {
             DateTime completedDate;
-            if (completedAt is Timestamp) {
-              completedDate = completedAt.toDate();
+            if (completedAt is DateTime) {
+              completedDate = completedAt;
             } else {
               completedDate =
                   DateTime.tryParse(completedAt.toString()) ?? DateTime(2000);
@@ -1007,32 +1002,14 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
       }
 
       // Get average rating from reviews
-      final reviewsSnapshot = await FirebaseFirestore.instance
-          .collection('reviews')
-          .where('mechanic_id', isEqualTo: mechanicId)
-          .get();
-
-      double rating = 0.0;
-      if (reviewsSnapshot.docs.isNotEmpty) {
-        double totalRating = 0.0;
-        for (var doc in reviewsSnapshot.docs) {
-          totalRating += (doc.data()['rating'] ?? 0.0);
-        }
-        rating = totalRating / reviewsSnapshot.docs.length;
-      }
+      final rating =
+          (await ReviewService().getMechanicRating(mechanicId)).average;
 
       // Get total earnings from user profile
       double totalEarnings = 0.0;
       try {
-        final userDoc = await FirebaseFirestore.instance
-            .collection('users')
-            .doc(mechanicId)
-            .get();
-        if (userDoc.exists) {
-          totalEarnings = double.tryParse(
-                  userDoc.data()?['total_earnings']?.toString() ?? '0') ??
-              0.0;
-        }
+        totalEarnings =
+            await PaymentService().getMechanicTotalEarnings(mechanicId);
 
         if (totalEarnings == 0.0 && calculatedEarnings > 0.0) {
           totalEarnings = calculatedEarnings;
@@ -1140,8 +1117,8 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
                     height: 50,
                     child: ElevatedButton.icon(
                       onPressed: () async {
-                        final authUser = authProvider.firebaseUser;
-                        if (authUser == null) {
+                        final myUid = authProvider.uid;
+                        if (myUid == null) {
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
@@ -1162,7 +1139,7 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
 
                         try {
                           final chatId = await ChatService().createChat(
-                            clientId: authUser.uid,
+                            clientId: myUid,
                             mechanicId: mechanic.id,
                             serviceRequestId: null,
                           );
@@ -1521,7 +1498,7 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
             ),
             const SizedBox(height: 16),
             Text(
-              authProvider.firebaseUser?.email ?? '',
+              authProvider.email ?? '',
               style: const TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.bold,
@@ -1537,7 +1514,7 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
           ),
           ElevatedButton(
             onPressed: () async {
-              final email = authProvider.firebaseUser?.email;
+              final email = authProvider.email;
               if (email == null) {
                 Navigator.pop(context);
                 ScaffoldMessenger.of(context).showSnackBar(

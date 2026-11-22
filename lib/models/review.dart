@@ -1,4 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 
 class Review {
   final String id;
@@ -33,9 +32,7 @@ class Review {
       serviceRequestId: map['service_request_id'] ?? '',
       rating: (map['rating'] ?? 0).toDouble(),
       comment: map['comment'] ?? '',
-      createdAt: map['created_at'] is Timestamp
-          ? (map['created_at'] as Timestamp).toDate()
-          : DateTime.now(),
+      createdAt: map['created_at'] is DateTime ? map['created_at'] : DateTime.now(),
     );
   }
 
@@ -49,7 +46,7 @@ class Review {
       'service_request_id': serviceRequestId,
       'rating': rating,
       'comment': comment,
-      'created_at': Timestamp.fromDate(createdAt),
+      'created_at': createdAt,
     };
   }
 }

@@ -20,8 +20,8 @@ service firebase.storage {
       allow write: if request.auth != null && request.auth.uid == userId;
     }
     
-    // Service request images - authenticated users can upload
-    match /service_images/{requestId}/{fileName} {
+    // Service request photos (the app uploads to service_requests/{requestId}/)
+    match /service_requests/{requestId}/{fileName} {
       allow read: if request.auth != null;
       allow write: if request.auth != null;
     }

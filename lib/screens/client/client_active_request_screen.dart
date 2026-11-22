@@ -12,7 +12,8 @@ import 'package:mechaline/utils/app_routes.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:mechaline/providers/auth_provider.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:mechaline/services/fare_service.dart';
+import 'package:mechaline/services/service_request_service.dart';
 
 class ClientActiveRequestScreen extends StatefulWidget {
   const ClientActiveRequestScreen({super.key});
@@ -81,24 +82,21 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
   Widget build(BuildContext context) {
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final uid = authProvider.firebaseUser?.uid;
+    final uid = authProvider.uid;
 
     if (uid == null) {
       return const Center(child: Text('Please log in'));
     }
 
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('serviceRequests')
-          .where('client_id', isEqualTo: uid)
-          .snapshots(),
+    return StreamBuilder<List<Map<String, dynamic>>>(
+      stream: ServiceRequestService().watchRequests(clientId: uid),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(
               child: CircularProgressIndicator(color: AppColors.primary));
         }
 
-        if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+        if (!snapshot.hasData || snapshot.data!.isEmpty) {
           return Center(
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -140,8 +138,7 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
         }
 
         // Filter and sort active requests client-side
-        final activeRequests = snapshot.data!.docs.where((doc) {
-          final data = doc.data() as Map<String, dynamic>;
+        final activeRequests = snapshot.data!.where((data) {
           final status = data['status'] ?? '';
           final archived = data['archived'] ?? false;
 
@@ -180,10 +177,8 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
 
         // Sort by created_at and get the most recent
         activeRequests.sort((a, b) {
-          final aData = a.data() as Map<String, dynamic>;
-          final bData = b.data() as Map<String, dynamic>;
-          final aTime = aData['created_at'] as Timestamp?;
-          final bTime = bData['created_at'] as Timestamp?;
+          final aTime = a['created_at'] as DateTime?;
+          final bTime = b['created_at'] as DateTime?;
           if (aTime == null && bTime == null) return 0;
           if (aTime == null) return 1;
           if (bTime == null) return -1;
@@ -191,10 +186,7 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
         });
 
         final requestDoc = activeRequests.first;
-        final request = ServiceRequest.fromMap(
-          requestDoc.data() as Map<String, dynamic>,
-          requestDoc.id,
-        );
+        final request = ServiceRequest.fromMap(requestDoc, requestDoc['id']);
 
         return _buildRequestView(request, isDarkMode);
       },
@@ -202,20 +194,10 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
   }
 
   Widget _buildRequestView(ServiceRequest request, bool isDarkMode) {
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('fares')
-          .where('service_request_id', isEqualTo: request.id)
-          .limit(1)
-          .snapshots(),
+    return StreamBuilder<Fare?>(
+      stream: FareService().watchFareForRequest(request.id),
       builder: (context, fareSnap) {
-        Fare? fare;
-        if (fareSnap.hasData && fareSnap.data!.docs.isNotEmpty) {
-          fare = Fare.fromMap(
-            fareSnap.data!.docs.first.data() as Map<String, dynamic>,
-            fareSnap.data!.docs.first.id,
-          );
-        }
+        final Fare? fare = fareSnap.data;
 
         final mechanicId =
             request.mechanicId ?? fare?.mechanicId ?? request.targetMechanicId;
@@ -224,14 +206,11 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
                 request.status == 'in_progress';
 
         if (mechanicId != null && mechanicId.isNotEmpty) {
-          return StreamBuilder<DocumentSnapshot>(
-            stream: FirebaseFirestore.instance
-                .collection('users')
-                .doc(mechanicId)
-                .snapshots(),
+          return StreamBuilder<Map<String, dynamic>?>(
+            stream: Provider.of<AuthProvider>(context, listen: false)
+                .watchUser(mechanicId),
             builder: (context, mechSnap) {
-              final mData =
-                  mechSnap.data?.data() as Map<String, dynamic>?;
+              final mData = mechSnap.data;
               return _buildRequestScaffold(
                 request: request,
                 fare: fare,
@@ -990,20 +969,10 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
   }
 
   Widget _buildProgressStepper(ServiceRequest request, bool isDarkMode) {
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('fares')
-          .where('service_request_id', isEqualTo: request.id)
-          .limit(1)
-          .snapshots(),
+    return StreamBuilder<Fare?>(
+      stream: FareService().watchFareForRequest(request.id),
       builder: (context, fareSnapshot) {
-        Fare? fare;
-        if (fareSnapshot.hasData && fareSnapshot.data!.docs.isNotEmpty) {
-          fare = Fare.fromMap(
-            fareSnapshot.data!.docs.first.data() as Map<String, dynamic>,
-            fareSnapshot.data!.docs.first.id,
-          );
-        }
+        final Fare? fare = fareSnapshot.data;
 
         // Determine current stage
         int currentStage = 0;
@@ -1322,17 +1291,13 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
 
               try {
                 // Update the fare with client's counter offer
-                await FirebaseFirestore.instance
-                    .collection('fares')
-                    .doc(currentFare.id)
-                    .update({
+                await FareService().updateFare(currentFare.id, {
                   'amount': amount,
                   'description': reasonController.text.isNotEmpty
                       ? '${currentFare.description} - Client counter: ${reasonController.text}'
                       : currentFare.description,
                   'client_confirmed': false,
                   'mechanic_confirmed': false,
-                  'updated_at': FieldValue.serverTimestamp(),
                 });
 
                 Navigator.pop(context);
@@ -1408,13 +1373,9 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
       BuildContext context, ServiceRequest request) async {
     try {
       // Mark the request as archived/closed
-      await FirebaseFirestore.instance
-          .collection('serviceRequests')
-          .doc(request.id)
-          .update({
-        'archived': true,
-        'archived_at': FieldValue.serverTimestamp(),
-      });
+      await ServiceRequestService().updateRequestFields(
+          request.id, {'archived': true},
+          stampField: 'archived_at');
 
       if (!context.mounted) return;
 

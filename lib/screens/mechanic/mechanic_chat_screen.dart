@@ -8,7 +8,6 @@ import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:intl/intl.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../models/chat_message.dart';
 import '../../models/service_request.dart';
 import '../../providers/auth_provider.dart';
@@ -63,31 +62,19 @@ class _MechanicChatScreenState extends State<MechanicChatScreen> {
 
     try {
       final authProvider = Provider.of<AuthProvider>(context, listen: false);
-      final uid = authProvider.firebaseUser?.uid;
+      final uid = authProvider.uid;
       if (uid == null) return;
 
-      final chatDoc = await FirebaseFirestore.instance
-          .collection('chats')
-          .doc(chatId)
-          .get();
-      if (!chatDoc.exists) return;
-
-      final participants =
-          List<String>.from(chatDoc.data()?['participants'] ?? []);
       final otherUserId =
-          participants.firstWhere((id) => id != uid, orElse: () => '');
-      if (otherUserId.isEmpty) return;
+          await ChatService().getOtherParticipantId(chatId, uid);
+      if (otherUserId == null) return;
 
-      final userDoc = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(otherUserId)
-          .get();
-      if (userDoc.exists && mounted) {
-        final data = userDoc.data();
+      final data = await authProvider.getUserById(otherUserId);
+      if (data != null && mounted) {
         setState(() {
-          _otherUserName = data?['name'] ?? 'Client';
-          _otherUserPhone = data?['phone'];
-          _otherUserAvatar = data?['profileImage'] ?? data?['avatar'];
+          _otherUserName = data['name'] ?? 'Client';
+          _otherUserPhone = data['phone'];
+          _otherUserAvatar = data['profile_image'] ?? data['profileImage'] ?? data['avatar'];
         });
       }
     } catch (_) {}
@@ -103,7 +90,7 @@ class _MechanicChatScreenState extends State<MechanicChatScreen> {
   }
 
   Future<void> _sendMessage(AuthProvider authProvider) async {
-    final uid = authProvider.firebaseUser?.uid;
+    final uid = authProvider.uid;
     if (uid == null) return;
 
     final text = _messageController.text.trim();
@@ -172,7 +159,7 @@ class _MechanicChatScreenState extends State<MechanicChatScreen> {
     try {
       await _audioRecorder.stop();
 
-      final uid = authProvider.firebaseUser?.uid;
+      final uid = authProvider.uid;
       final chatId = widget.chatId ?? widget.serviceRequest?.id;
 
       if (uid == null || chatId == null || _recordingPath == null) {
@@ -462,7 +449,7 @@ class _MechanicChatScreenState extends State<MechanicChatScreen> {
                                     itemBuilder: (context, index) {
                                       final msg = messages[index];
                                       final isMe = msg.senderId ==
-                                          authProvider.firebaseUser?.uid;
+                                          authProvider.uid;
                                       return _buildMessageItem(msg, isMe);
                                     },
                                   );

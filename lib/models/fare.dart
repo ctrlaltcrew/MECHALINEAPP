@@ -1,4 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 
 class Fare {
   final String id;
@@ -40,12 +39,8 @@ class Fare {
       currency: map['currency'] ?? 'PKR',
       mechanicConfirmed: map['mechanic_confirmed'] ?? false,
       clientConfirmed: map['client_confirmed'] ?? false,
-      createdAt: map['created_at'] is Timestamp
-          ? (map['created_at'] as Timestamp).toDate()
-          : DateTime.now(),
-      confirmedAt: map['confirmed_at'] is Timestamp
-          ? (map['confirmed_at'] as Timestamp).toDate()
-          : null,
+      createdAt: map['created_at'] is DateTime ? map['created_at'] : DateTime.now(),
+      confirmedAt: map['confirmed_at'] is DateTime ? map['confirmed_at'] : null,
     );
   }
 
@@ -59,9 +54,8 @@ class Fare {
       'currency': currency,
       'mechanic_confirmed': mechanicConfirmed,
       'client_confirmed': clientConfirmed,
-      'created_at': Timestamp.fromDate(createdAt),
-      'confirmed_at':
-          confirmedAt != null ? Timestamp.fromDate(confirmedAt!) : null,
+      'created_at': createdAt,
+      'confirmed_at': confirmedAt,
     };
   }
 }

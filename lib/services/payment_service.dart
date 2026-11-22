@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:mechaline/services/firestore_utils.dart';
 
 /// Payment service for tracking client spending and payment integrations
 /// Ready for EasyPaisa, bank transfer, and other payment gateway integrations
@@ -132,13 +133,7 @@ class PaymentService {
         .where('client_id', isEqualTo: clientId)
         .orderBy('created_at', descending: true)
         .snapshots()
-        .map((snapshot) {
-      return snapshot.docs.map((doc) {
-        final data = doc.data();
-        data['id'] = doc.id;
-        return data;
-      }).toList();
-    });
+        .map(docsToMaps);
   }
 
   /// Retrieves payment history for a mechanic (earnings)
@@ -149,13 +144,7 @@ class PaymentService {
         .where('mechanic_id', isEqualTo: mechanicId)
         .orderBy('created_at', descending: true)
         .snapshots()
-        .map((snapshot) {
-      return snapshot.docs.map((doc) {
-        final data = doc.data();
-        data['id'] = doc.id;
-        return data;
-      }).toList();
-    });
+        .map(docsToMaps);
   }
 
   // ===================
