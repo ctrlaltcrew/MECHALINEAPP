@@ -34,6 +34,7 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
   bool _isLoading = true;
   StreamSubscription? _pendingJobsSub;
   Timer? _heartbeat;
+  Timer? _jobsRefresh;
 
   @override
   void initState() {
@@ -49,6 +50,11 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
         .listen((_) {
       if (mounted) _loadActiveRequests();
     });
+    // A job another mechanic takes is hidden from this one by RLS, so no
+    // realtime event arrives; a quiet reload drops it within 15 s.
+    _jobsRefresh = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (mounted) _loadActiveRequests(silent: true);
+    });
     // Start listening for nearby job notifications
     NotificationService().startListeningForNearbyJobs();
 
@@ -62,6 +68,7 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
   void dispose() {
     _pendingJobsSub?.cancel();
     _heartbeat?.cancel();
+    _jobsRefresh?.cancel();
     super.dispose();
   }
 
@@ -74,15 +81,16 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
         .catchError((e) => debugPrint('Heartbeat failed: $e'));
   }
 
-  Future<void> _loadActiveRequests() async {
+  Future<void> _loadActiveRequests({bool silent = false}) async {
     final auth = Provider.of<AuthProvider>(context, listen: false);
-    setState(() => _isLoading = true);
+    if (!silent) setState(() => _isLoading = true);
     try {
       // First check if mechanic has any active jobs
       final activeJobs = await _serviceRequestService.getMechanicActiveJobs();
 
       if (activeJobs.isNotEmpty) {
         // Mechanic has active jobs
+        if (!mounted) return;
         setState(() {
           _activeRequests = activeJobs;
           _currentRequest = activeJobs.first;
@@ -109,6 +117,7 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
         radiusKm: 30.0,
       );
 
+      if (!mounted) return;
       setState(() {
         _activeRequests = requests;
         _currentRequest = null; // No active job yet
@@ -116,6 +125,7 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
       });
     } catch (e) {
       debugPrint('Error loading active requests: $e');
+      if (!mounted || silent) return; // keep the list on a failed quiet refresh
       setState(() {
         _activeRequests = [];
         _currentRequest = null;
