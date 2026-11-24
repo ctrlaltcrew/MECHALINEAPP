@@ -247,13 +247,52 @@ Firestore → Supabase cheat sheet:
 **Gate after each domain:** the matching part of §5 passes. Commit after each domain.
 
 ### Phase 5: Cutover
-1. Set Firestore rules to **read-only** (all writes denied).
-2. Re-run the export → import scripts (wipe and reload the Supabase project). Check row counts.
-3. Smoke-test §5 with internal accounts.
-4. Merge `supabase-migration` into `main` and release the new app version when Play Console publishing is possible.
-7. Watch Supabase logs/errors for 48 hours.
+**When:** once, right before the Play Console release, after Phase 6 (FCM) is built and tested, so the first Supabase release already has push. Until then, testing keeps running against today's import. Cutover day takes about 1–2 hours.
 
-**Rollback:** restore the old Firestore rules and keep using the previous build.
+**A. Before cutover day (any time)**
+1. **Custom SMTP** in Supabase (Authentication → Emails → SMTP Settings). This is a blocker: the built-in sender only reaches project members, and every imported email user needs the "Forgot password" email to sign in.
+2. Check the Supabase Auth settings:
+   - "Confirm email" is off.
+   - The redirect URL `com.mechaline.mcp://reset-password` is listed.
+   - Google is enabled with both client IDs, the web client secret and "Skip nonce checks".
+3. **Google sign-in on the Play build:** the Play App Signing SHA-1 (Play Console → Setup → App signing) must be on the Android OAuth client in Google Cloud / Firebase. If Google sign-in worked in the current Play version, it already is.
+4. **Free-plan limits:** a free Supabase project pauses after 7 days without traffic and has no downloadable backups. Upgrade to Pro for launch, or at least plan for both.
+5. Run the full §5 checklist on two phones. Then run `supabase/tests/security_check.sql` once more; it must pass.
+
+**B. Cutover day**
+1. **Freeze Firebase.**
+   - Firebase console → Authentication → Settings → User actions: untick **Enable create (sign-up)**.
+   - Firestore → Rules: publish the rules below. The old app can still read but can't write anything.
+     ```
+     rules_version = '2';
+     service cloud.firestore {
+       match /databases/{database}/documents {
+         match /{document=**} { allow read: if request.auth != null; allow write: if false; }
+       }
+     }
+     ```
+2. **Fresh export:**
+   ```
+   cd scripts && GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json node export_firebase.js
+   ```
+3. **Dry run on that export:** `node import_supabase.js --dry-run`. The counts must look right, and the "Skipped" list must contain only expected entries.
+4. **Clean out test data you don't want to keep:**
+   - Supabase → Authentication → Users: delete the accounts made only for testing. The import wipe keeps non-imported accounts and their profiles; your admin account is one of these.
+   - Storage → `mechaline`: delete test photos and voice notes.
+5. **Import:** `node --env-file=.env import_supabase.js`.
+   - It deletes all requests, chats, fares, reviews and payments, plus every imported user, then reloads them from the export.
+   - It must end with `OK: Supabase row counts match`.
+   - Imported users get **new IDs**, so testers must sign out or reinstall before signing in again.
+6. **Approve mechanics:** run the approval SQL for any imported mechanic that is still `pending` and should be live.
+7. **Smoke test:** on one phone, do a short pass of §5 with real imported accounts:
+   - email user: Forgot password, then log in
+   - Google user: log in
+   - one request through accept, fare, complete and review
+   - push arrives
+8. **Release.** Merge `supabase-migration` into `main` (as a PR), bump the version in `pubspec.yaml`, build the app bundle (`flutter build appbundle`) and publish on Play Console.
+9. **Watch for 48 hours** in Supabase → Logs (Auth, Postgres, Edge Functions) and in the Firebase Cloud Messaging reports.
+
+**Rollback:** re-publish the previous Firestore rules and re-enable Firebase sign-ups; the old Play version works again at once. Anything users created in Supabase after the cutover would not exist in Firebase.
 
 ### Phase 6: Notifications and cleanup
 - **Push notifications** (bug #3, agreed fix): Supabase has no push service of its own. Keep `firebase_core` + add `firebase_messaging` for **FCM push only** (Firebase stays only as the push carrier, with no data in it). Steps:
