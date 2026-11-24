@@ -81,6 +81,15 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
         .catchError((e) => debugPrint('Heartbeat failed: $e'));
   }
 
+  /// True when [next] shows the same jobs as the list on screen, so a quiet
+  /// refresh can skip the rebuild.
+  bool _sameJobs(List<ServiceRequest> next) =>
+      next.length == _activeRequests.length &&
+      Iterable.generate(next.length).every((i) =>
+          next[i].id == _activeRequests[i].id &&
+          next[i].status == _activeRequests[i].status &&
+          next[i].updatedAt == _activeRequests[i].updatedAt);
+
   Future<void> _loadActiveRequests({bool silent = false}) async {
     final auth = Provider.of<AuthProvider>(context, listen: false);
     if (!silent) setState(() => _isLoading = true);
@@ -90,7 +99,7 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
 
       if (activeJobs.isNotEmpty) {
         // Mechanic has active jobs
-        if (!mounted) return;
+        if (!mounted || (silent && _sameJobs(activeJobs))) return;
         setState(() {
           _activeRequests = activeJobs;
           _currentRequest = activeJobs.first;
@@ -117,7 +126,9 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
         radiusKm: 30.0,
       );
 
-      if (!mounted) return;
+      if (!mounted || (silent && _currentRequest == null && _sameJobs(requests))) {
+        return;
+      }
       setState(() {
         _activeRequests = requests;
         _currentRequest = null; // No active job yet
@@ -370,6 +381,7 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
       itemBuilder: (context, index) {
         final request = _activeRequests[index];
         return Card(
+          key: ValueKey(request.id),
           margin: const EdgeInsets.only(bottom: 12),
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
