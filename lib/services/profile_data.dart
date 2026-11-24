@@ -1,0 +1,80 @@
+import 'package:mechaline/services/db.dart';
+
+/// Columns of `profiles` the app may write (the database rejects protected ones).
+const _profileColumns = {
+  'name', 'email', 'phone', 'whatsapp', 'city', 'gender', 'address', 'bio',
+  'profile_image', 'shop_name', 'latitude', 'longitude', 'skills',
+  'experience_years', 'offers_cargo', 'kyc_completed', 'max_distance_km',
+  'is_available', 'last_seen', 'vehicle_type', 'vehicle_make', 'vehicle_model',
+  'vehicle_year', 'notifications_enabled',
+};
+const _privateColumns = {'cnic', 'license_number', 'dob'};
+
+/// A profile row in the shape screens already use: `location` map, `is_online`.
+Map<String, dynamic> appProfile(Map<String, dynamic> r, [Map<String, dynamic>? private]) {
+  final p = row(r);
+  final lat = (p['latitude'] as num?)?.toDouble();
+  final lng = (p['longitude'] as num?)?.toDouble();
+  if (lat != null && lng != null) {
+    p['location'] = {'lat': lat, 'lng': lng, 'latitude': lat, 'longitude': lng};
+  }
+  final seen = p['last_seen'];
+  p['is_online'] = seen is DateTime && DateTime.now().difference(seen).inMinutes < 10;
+  p['uid'] = p['id'];
+  if (private != null) {
+    for (final k in _privateColumns) {
+      p[k] = private[k];
+    }
+  }
+  return p;
+}
+
+/// Splits app-style updates into `profiles` and `profile_private` columns.
+/// `location: {lat, lng}` becomes latitude/longitude; unknown keys are dropped.
+({Map<String, dynamic> profile, Map<String, dynamic> private}) splitProfileUpdates(
+    Map<String, dynamic> updates) {
+  final profile = <String, dynamic>{};
+  final private = <String, dynamic>{};
+  updates.forEach((k, v) {
+    if (k == 'location' && v is Map) {
+      profile['latitude'] = ((v['lat'] ?? v['latitude']) as num?)?.toDouble();
+      profile['longitude'] = ((v['lng'] ?? v['longitude']) as num?)?.toDouble();
+    } else if (k == 'experience' && v != null) {
+      profile['experience_years'] = int.tryParse(v.toString());
+    } else if (k == 'experience_years' && v != null) {
+      profile[k] = v is int ? v : int.tryParse(v.toString());
+    } else if (_profileColumns.contains(k)) {
+      profile[k] = v;
+    } else if (_privateColumns.contains(k)) {
+      private[k] = v?.toString();
+    }
+  });
+  return (profile: toDb(profile), private: private);
+}
+
+/// Writes app-style updates for [id] into both tables.
+Future<void> saveProfileUpdates(String id, Map<String, dynamic> updates) async {
+  final parts = splitProfileUpdates(updates);
+  if (parts.profile.isNotEmpty) {
+    await db.from('profiles').update(parts.profile).eq('id', id);
+  }
+  if (parts.private.isNotEmpty) {
+    await db.from('profile_private').upsert({'id': id, ...parts.private});
+  }
+}
+
+Future<Map<String, dynamic>?> fetchProfile(String id, {bool withPrivate = false}) async {
+  final r = await db.from('profiles').select().eq('id', id).maybeSingle();
+  if (r == null) return null;
+  Map<String, dynamic>? priv;
+  if (withPrivate) {
+    priv = await db.from('profile_private').select().eq('id', id).maybeSingle();
+  }
+  return appProfile(r, priv ?? (withPrivate ? {} : null));
+}
+
+Stream<Map<String, dynamic>?> watchProfile(String id) => db
+    .from('profiles')
+    .stream(primaryKey: ['id'])
+    .eq('id', id)
+    .map((l) => l.isEmpty ? null : appProfile(l.first));

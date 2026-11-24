@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:mechaline/services/db.dart';
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/providers/theme_provider.dart';
 import 'package:mechaline/services/notification_service.dart';
@@ -32,6 +35,8 @@ void main() async {
     debugPrint('Firebase init error: $e');
   }
 
+  await Supabase.initialize(url: supabaseUrl, anonKey: supabasePublishableKey);
+
   if (!kIsWeb) {
     try {
       // Initialize Notification Service for mobile
@@ -43,6 +48,8 @@ void main() async {
 
   runApp(const MyApp());
 }
+
+final _navigatorKey = GlobalKey<NavigatorState>();
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
@@ -168,6 +175,8 @@ class MyApp extends StatelessWidget {
             ),
             themeMode:
                 themeProvider.isDarkMode ? ThemeMode.dark : ThemeMode.light,
+            navigatorKey: _navigatorKey,
+            builder: (context, child) => _PasswordRecoveryListener(child: child!),
             home: const SplashScreen(),
             onGenerateRoute: _generateRoute,
           );
@@ -210,4 +219,75 @@ class MyApp extends StatelessWidget {
         return MaterialPageRoute(builder: (_) => const SplashScreen());
     }
   }
+}
+
+/// Opening a password-reset email link signs the user in for recovery;
+/// ask for the new password right away.
+class _PasswordRecoveryListener extends StatefulWidget {
+  final Widget child;
+  const _PasswordRecoveryListener({required this.child});
+
+  @override
+  State<_PasswordRecoveryListener> createState() => _PasswordRecoveryListenerState();
+}
+
+class _PasswordRecoveryListenerState extends State<_PasswordRecoveryListener> {
+  late final StreamSubscription<AuthState> _sub;
+
+  @override
+  void initState() {
+    super.initState();
+    _sub = db.auth.onAuthStateChange.listen((s) {
+      if (s.event == AuthChangeEvent.passwordRecovery) _askNewPassword();
+    });
+  }
+
+  @override
+  void dispose() {
+    _sub.cancel();
+    super.dispose();
+  }
+
+  Future<void> _askNewPassword() async {
+    final ctx = _navigatorKey.currentContext;
+    if (ctx == null) return;
+    final controller = TextEditingController();
+    String? error;
+    await showDialog<void>(
+      context: ctx,
+      barrierDismissible: false,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (dialogCtx, setLocal) => AlertDialog(
+          title: const Text('Set a new password'),
+          content: TextField(
+            controller: controller,
+            obscureText: true,
+            decoration: InputDecoration(labelText: 'New password', errorText: error),
+          ),
+          actions: [
+            ElevatedButton(
+              onPressed: () async {
+                if (controller.text.length < 6) {
+                  setLocal(() => error = 'At least 6 characters');
+                  return;
+                }
+                final auth = Provider.of<AuthProvider>(dialogCtx, listen: false);
+                if (await auth.setNewPassword(controller.text)) {
+                  if (dialogCtx.mounted) Navigator.of(dialogCtx).pop();
+                  ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
+                      const SnackBar(content: Text('Password updated')));
+                } else {
+                  setLocal(() => error = auth.error ?? 'Could not update password');
+                }
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

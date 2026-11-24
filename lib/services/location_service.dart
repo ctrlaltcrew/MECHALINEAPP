@@ -3,14 +3,10 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:location/location.dart' as loc; // ✅ alias to avoid conflict
 import 'package:google_maps_flutter/google_maps_flutter.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:geocoding/geocoding.dart'; // only used for placemarkFromCoordinates
 
 class LocationService {
   final loc.Location _location = loc.Location();
-  final FirebaseAuth _auth = FirebaseAuth.instance;
-  final FirebaseFirestore _db = FirebaseFirestore.instance;
 
   // -----------------------------
   // Initialize Location Services
@@ -67,31 +63,6 @@ class LocationService {
       distanceFilter: distanceFilterMeters,
     );
     return _location.onLocationChanged;
-  }
-
-  // -----------------------------
-  // Update user location in Firestore
-  // -----------------------------
-  Future<void> updateUserLocation({
-    required double latitude,
-    required double longitude,
-    String collection = 'users',
-  }) async {
-    try {
-      final user = _auth.currentUser;
-      if (user == null) throw Exception('Not authenticated');
-
-      await _db.collection(collection).doc(user.uid).set({
-        'location': {
-          'lat': latitude,
-          'lng': longitude,
-          'updated_at': FieldValue.serverTimestamp(),
-        }
-      }, SetOptions(merge: true));
-    } catch (e) {
-      debugPrint('Error updating user location: $e');
-      rethrow;
-    }
   }
 
   // -----------------------------
@@ -160,13 +131,5 @@ class LocationService {
     final m = minutes % 60;
     if (m == 0) return '$h ${h == 1 ? "hour" : "hours"}';
     return '$h ${h == 1 ? "hour" : "hours"} $m minutes';
-  }
-
-  // -----------------------------
-  // Fetch Nearby Mechanics (stub)
-  // -----------------------------
-  Future<void> fetchNearbyMechanics() async {
-    // TODO: implement Firestore geo-query or API call
-    debugPrint("Fetching nearby mechanics...");
   }
 }

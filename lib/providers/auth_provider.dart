@@ -1,35 +1,34 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:google_sign_in/google_sign_in.dart';
-import 'package:mechaline/utils/constants.dart';
-import 'package:mechaline/services/firestore_utils.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:mechaline/services/db.dart';
+import 'package:mechaline/services/profile_data.dart';
+
+/// Web OAuth client from google-services.json (client_type 3). Supabase checks
+/// the Google ID token's audience against the client IDs set in its dashboard.
+const _googleWebClientId =
+    '648317481380-sj6fqi1g4nq8gnqc3tppuuog095cd3ho.apps.googleusercontent.com';
+
+/// Where the password-reset email link opens the app (see AndroidManifest).
+const passwordResetRedirect = 'com.mechaline.mcp://reset-password';
 
 class AuthProvider extends ChangeNotifier {
-  final FirebaseAuth _auth = FirebaseAuth.instance;
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
-  late final GoogleSignIn _googleSignIn = GoogleSignIn(
-    scopes: ['email'],
-  );
+  final GoogleSignIn _googleSignIn =
+      GoogleSignIn(scopes: ['email'], serverClientId: _googleWebClientId);
+  late final StreamSubscription<AuthState> _authSub;
 
-  User? get firebaseUser => _auth.currentUser;
-  bool get isAuthenticated => firebaseUser != null;
+  User? get _user => db.auth.currentUser;
+  bool get isAuthenticated => _user != null;
 
-  // Screens use these instead of the Firebase user object.
-  String? get uid => firebaseUser?.uid;
-  String? get email => firebaseUser?.email;
-  String? get displayName => firebaseUser?.displayName;
-  String? get photoUrl => firebaseUser?.photoURL;
-  String? get phone => firebaseUser?.phoneNumber;
-
-  DocumentReference<Map<String, dynamic>> _userDoc(String id) =>
-      _firestore.collection('users').doc(id);
-
-  static Map<String, dynamic> get _newStamps => {
-        'created_at': FieldValue.serverTimestamp(),
-        'updated_at': FieldValue.serverTimestamp(),
-      };
+  // Screens use these instead of the auth user object.
+  String? get uid => _user?.id;
+  String? get email => _user?.email;
+  String? get displayName =>
+      _user?.userMetadata?['full_name'] ?? _user?.userMetadata?['name'] ?? _userProfile?['name'];
+  String? get photoUrl =>
+      _user?.userMetadata?['avatar_url'] ?? _user?.userMetadata?['picture'];
+  String? get phone => _userProfile?['phone'];
 
   bool _isLoading = false;
   String? _error;
@@ -40,9 +39,45 @@ class AuthProvider extends ChangeNotifier {
   Map<String, dynamic>? get userProfile => _userProfile;
 
   AuthProvider() {
-    _auth.authStateChanges().listen((user) {
+    _authSub = db.auth.onAuthStateChange.listen((_) {
       notifyListeners(); // auto-login / auto-logout
     });
+  }
+
+  @override
+  void dispose() {
+    _authSub.cancel();
+    super.dispose();
+  }
+
+  void _start() {
+    _isLoading = true;
+    _error = null;
+    notifyListeners();
+  }
+
+  void _done([String? error]) {
+    _isLoading = false;
+    _error = error;
+    notifyListeners();
+  }
+
+  static String _authMessage(AuthException e) {
+    final m = e.message.toLowerCase();
+    if (m.contains('invalid login credentials')) {
+      return 'Incorrect email or password. If you haven\'t signed in since the app '
+          'update, tap "Forgot password" to set a new password.';
+    }
+    if (m.contains('already registered')) return 'An account with this email already exists.';
+    if (m.contains('email not confirmed')) return 'Please confirm your email first.';
+    return e.message;
+  }
+
+  Future<Map<String, dynamic>?> _loadOwnProfile() async {
+    final id = uid;
+    if (id == null) return null;
+    _userProfile = await fetchProfile(id, withPrivate: true);
+    return _userProfile;
   }
 
   /// REGISTER
@@ -54,163 +89,64 @@ class AuthProvider extends ChangeNotifier {
     required String userType,
   }) async {
     try {
-      _isLoading = true;
-      _error = null;
-      notifyListeners();
-
-      final cred = await _auth.createUserWithEmailAndPassword(
-        email: email,
-        password: password,
-      );
-
-      final profileData = {
-        'id': cred.user!.uid,
-        'name': name,
-        'email': email,
-        'phone': phone,
-        'user_type': userType,
-        'is_online': false,
-      };
-
-      await _userDoc(cred.user!.uid).set({...profileData, ..._newStamps});
-      _userProfile = profileData;
-
-      _isLoading = false;
-      notifyListeners();
+      _start();
+      final res = await db.auth.signUp(
+          email: email, password: password, data: {'name': name});
+      final user = res.user;
+      if (user == null || res.session == null) {
+        throw const AuthException('Sign-up needs email confirmation; turn it off in Supabase.');
+      }
+      await db.from('profiles').insert({
+        'id': user.id, 'name': name, 'email': email, 'phone': phone, 'user_type': userType,
+      });
+      await _loadOwnProfile();
+      _done();
       return true;
-    } on FirebaseAuthException catch (e) {
-      _isLoading = false;
-      _error = e.message;
-      notifyListeners();
+    } on AuthException catch (e) {
+      _done(_authMessage(e));
       return false;
     } catch (e) {
-      _isLoading = false;
-      _error = e.toString();
-      notifyListeners();
+      _done(e.toString());
       return false;
     }
   }
 
   /// LOGIN
-  Future<bool> login({
-    required String email,
-    required String password,
-  }) async {
+  Future<bool> login({required String email, required String password}) async {
     try {
-      _isLoading = true;
-      _error = null;
-      notifyListeners();
+      _start();
+      final res = await db.auth.signInWithPassword(email: email, password: password);
+      final user = res.user;
+      if (user == null) throw Exception('Login failed');
 
-      // Sign in with FirebaseAuth
-      final credential = await _auth.signInWithEmailAndPassword(
-        email: email,
-        password: password,
-      );
-
-      final user = credential.user;
-      if (user == null) throw Exception("Login failed");
-
-      // Delay to allow Firebase to stabilize
-      await Future.delayed(const Duration(milliseconds: 500));
-
-      // Try to load Firestore profile with retry logic
-      Map<String, dynamic>? profileData;
-
-      for (int attempt = 0; attempt < 3; attempt++) {
-        try {
-          final doc = await _userDoc(user.uid).get().timeout(
-                    const Duration(seconds: 10),
-                    onTimeout: () => throw Exception("Firestore timeout"),
-                  );
-
-          if (doc.exists) {
-            profileData = plainData(doc);
-            debugPrint(
-                'Login: Successfully loaded Firestore profile on attempt ${attempt + 1}');
-            break;
-          }
-        } on Exception {
-          if (attempt < 2) {
-            // Exponential backoff: 800ms, then 1600ms
-            await Future.delayed(Duration(milliseconds: 800 * (attempt + 1)));
-          }
-        }
+      // Accounts without a profile (or role) default to client, as before.
+      if (await _loadOwnProfile() == null) {
+        await db.from('profiles').insert({
+          'id': user.id, 'email': user.email ?? email,
+          'name': displayName ?? 'User', 'phone': '', 'user_type': 'client',
+        });
+        await _loadOwnProfile();
       }
-
-      // If Firestore read fails, create/ensure the user doc exists with default values
-      if (profileData == null) {
-        debugPrint(
-            'Login: Firestore doc not found or empty after retries. Creating default profile.');
-        final defaultProfile = {
-          'id': user.uid,
-          'email': user.email ?? email,
-          'name': user.displayName ?? 'User',
-          'phone': '',
-          'user_type': 'client', // Default to client
-          'is_online': true,
-        };
-
-        try {
-          // Use merge: true to avoid overwriting existing data
-          await _userDoc(user.uid)
-              .set({...defaultProfile, ..._newStamps}, SetOptions(merge: true));
-          profileData = defaultProfile;
-          debugPrint('Login: Default profile created/merged in Firestore');
-        } catch (e) {
-          debugPrint('Login: Error writing default profile: $e');
-        }
-      }
-
-      _userProfile = profileData ??
-          {
-            'id': user.uid,
-            'email': user.email ?? email,
-            'name': user.displayName ?? 'User',
-          };
-
-      _isLoading = false;
-      notifyListeners();
+      _done();
       return true;
-    } on FirebaseAuthException catch (e) {
-      _isLoading = false;
-      switch (e.code) {
-        case 'user-not-found':
-          _error = 'No account found for this email.';
-          break;
-        case 'wrong-password':
-          _error = 'Incorrect password. Please try again.';
-          break;
-        case 'user-disabled':
-          _error = 'This account has been disabled.';
-          break;
-        default:
-          _error = e.message ?? 'Login failed. Please try again.';
-      }
-      notifyListeners();
+    } on AuthException catch (e) {
+      _done(_authMessage(e));
       return false;
     } catch (e) {
-      _isLoading = false;
-      // Check if this is a Pigeon/platform channel type error
-      if (e.toString().contains('PigeonUserDetails') ||
-          e.toString().contains('List<Object?>') ||
-          e.toString().contains('type cast') ||
-          e.toString().contains('is not a subtype')) {
-        debugPrint('Pigeon type casting error caught and suppressed: $e');
-        _error = 'Connection issue - please try again';
-      } else {
-        _error = e.toString();
-      }
-      notifyListeners();
+      _done(e.toString());
       return false;
     }
   }
 
   /// LOGOUT
   Future<void> logout() async {
-    _userProfile = null; // Clear cached profile
-    _error = null; // Clear any errors
+    _userProfile = null;
+    _error = null;
     try {
-      await _auth.signOut();
+      await setOnline(false);
+    } catch (_) {}
+    try {
+      await db.auth.signOut();
       await _googleSignIn.signOut();
     } catch (e) {
       debugPrint('Logout error: $e');
@@ -218,195 +154,79 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// UPDATE PROFILE (merge updates into users doc)
+  /// UPDATE PROFILE (merge updates into the signed-in user's profile)
   Future<void> updateProfile(Map<String, dynamic> updates) async {
-    final uid = _auth.currentUser?.uid;
-    if (uid == null) throw Exception('Not authenticated');
+    final id = uid;
+    if (id == null) throw Exception('Not authenticated');
     try {
-      _isLoading = true;
-      _error = null;
-      notifyListeners();
-
-      await _userDoc(uid).set(
-          {...updates, 'updated_at': FieldValue.serverTimestamp()},
-          SetOptions(merge: true));
-
-      // Merge into local cached profile map if present
+      _start();
+      await saveProfileUpdates(id, updates);
       _userProfile = {...?_userProfile, ...updates};
-
-      _isLoading = false;
-      notifyListeners();
+      _done();
     } catch (e) {
-      _isLoading = false;
-      _error = e.toString();
-      notifyListeners();
+      _done(e.toString());
       rethrow;
     }
   }
 
-  /// GET USER DATA STREAM
+  /// Live profile of the signed-in user.
   Stream<Map<String, dynamic>?> get userStream {
-    if (firebaseUser == null) {
-      return const Stream.empty();
-    }
-    return _userDoc(firebaseUser!.uid)
-        .snapshots()
-        .map((d) => d.exists ? docToMap(d) : null);
+    final id = uid;
+    return id == null ? const Stream.empty() : watchProfile(id);
   }
 
   /// Any user's profile (plain data with 'id'), or null if missing.
-  Future<Map<String, dynamic>?> getUserById(String id) async {
-    final d = await _userDoc(id).get();
-    return d.exists ? docToMap(d) : null;
-  }
+  Future<Map<String, dynamic>?> getUserById(String id) => fetchProfile(id);
 
   /// Live profile of any user.
-  Stream<Map<String, dynamic>?> watchUser(String id) => _userDoc(id)
-      .snapshots()
-      .map((d) => d.exists ? docToMap(d) : null);
+  Stream<Map<String, dynamic>?> watchUser(String id) => watchProfile(id);
 
-  /// Heartbeat: marks the signed-in user online/offline and stamps last_seen.
+  /// Heartbeat: online = last_seen within the last 10 minutes.
   Future<void> setOnline(bool online) async {
     final id = uid;
     if (id == null) return;
-    await _userDoc(id).set({
-      'is_online': online,
-      'last_seen': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
+    await db.from('profiles').update({'last_seen': online ? nowIso() : null}).eq('id', id);
   }
 
-  /// GET USER TYPE
+  /// GET USER TYPE (null when the user has no profile yet)
   Future<String?> getUserType() async {
-    if (firebaseUser == null) return null;
-
-    for (int attempt = 0; attempt < 3; attempt++) {
-      try {
-        final snap = await _userDoc(firebaseUser!.uid).get().timeout(
-              const Duration(seconds: 10),
-              onTimeout: () =>
-                  throw Exception('Firestore timeout getting user type'),
-            );
-
-        final data = snap.exists ? plainData(snap) : null;
-        if (data == null) {
-          if (attempt < 2) {
-            debugPrint(
-                'getUserType: Firestore document is null on attempt ${attempt + 1}, retrying...');
-            await Future.delayed(Duration(milliseconds: 800 * (attempt + 1)));
-            continue;
-          }
-          debugPrint(
-              'getUserType: Firestore document is null for uid ${firebaseUser!.uid} after retries');
-          return null;
-        }
-
-        // Cache user profile in memory
-        _userProfile = data;
-
-        // Check snake_case field (actual Firestore schema)
-        var userType = data['user_type'] as String?;
-        if (userType == null) {
-          debugPrint('getUserType: user_type field is null or missing. Defaulting to client.');
-          userType = 'client';
-          try {
-            await _userDoc(firebaseUser!.uid).update({'user_type': 'client'});
-            _userProfile?['user_type'] = 'client';
-          } catch (e) {
-            debugPrint('Failed to update missing user_type to client: $e');
-          }
-        }
-
-        debugPrint('getUserType: Successfully retrieved user_type=$userType');
-        return userType;
-      } on Exception catch (e) {
-        // Catch Pigeon type casting errors
-        if (e.toString().contains('PigeonUserDetails') ||
-            e.toString().contains('List<Object?>') ||
-            e.toString().contains('type cast')) {
-          debugPrint(
-              'getUserType: Pigeon type error on attempt ${attempt + 1} (will retry): $e');
-          if (attempt < 2) {
-            await Future.delayed(Duration(milliseconds: 800 * (attempt + 1)));
-            continue;
-          }
-          // After final attempt, try SharedPreferences fallback
-          try {
-            final prefs = await SharedPreferences.getInstance();
-            return prefs.getString(AppConstants.userTypeKey);
-          } catch (_) {
-            return 'client'; // Default fallback
-          }
-        }
-        debugPrint('getUserType exception on attempt ${attempt + 1}: $e');
-        if (attempt < 2) {
-          await Future.delayed(Duration(milliseconds: 800 * (attempt + 1)));
-          continue;
-        }
-        return null;
-      }
+    if (!isAuthenticated) return null;
+    try {
+      final p = await _loadOwnProfile();
+      return p?['user_type'] as String?;
+    } catch (e) {
+      debugPrint('getUserType error: $e');
+      return null;
     }
-    return null;
   }
 
   /// FETCH USER PROFILE
   Future<Map<String, dynamic>?> fetchUserProfile() async {
-    if (firebaseUser == null) return null;
     try {
-      final doc = await _userDoc(firebaseUser!.uid).get();
-      if (doc.exists) {
-        _userProfile = plainData(doc);
-        notifyListeners();
-        return _userProfile;
-      }
+      final p = await _loadOwnProfile();
+      notifyListeners();
+      return p;
     } catch (e) {
       debugPrint('Error fetching user profile: $e');
+      return null;
     }
-    return null;
   }
 
-  /// GET USER PROFILE
+  /// GET USER PROFILE (does not touch the cache)
   Future<Map<String, dynamic>?> getUserProfile() async {
-    if (firebaseUser == null) return null;
-
+    final id = uid;
+    if (id == null) return null;
     try {
-      final snap = await _userDoc(firebaseUser!.uid).get().timeout(
-            const Duration(seconds: 10),
-            onTimeout: () =>
-                throw Exception('Firestore timeout getting user profile'),
-          );
-
-      final data = snap.exists ? plainData(snap) : null;
-      if (data == null) {
-        debugPrint('getUserProfile: Firestore document is null');
-        return null;
-      }
-
-      // Data is guaranteed to be Map<String, dynamic> after null check
-      return data;
-    } on Exception catch (e) {
-      debugPrint('getUserProfile exception: $e');
-      return null;
+      return await fetchProfile(id, withPrivate: true);
     } catch (e) {
-      debugPrint(
-          'getUserProfile unexpected error: $e (type: ${e.runtimeType})');
+      debugPrint('getUserProfile error: $e');
       return null;
     }
   }
 
-  /// REFRESH USER PROFILE from Firestore
+  /// REFRESH USER PROFILE
   Future<void> refreshUserProfile() async {
-    if (firebaseUser == null) return;
-
-    try {
-      final snap = await _userDoc(firebaseUser!.uid).get();
-      if (snap.exists) {
-        _userProfile = plainData(snap);
-        notifyListeners();
-        debugPrint('Profile refreshed from Firestore');
-      }
-    } catch (e) {
-      debugPrint('Error refreshing profile: $e');
-    }
+    await fetchUserProfile();
   }
 
   void clearError() {
@@ -414,22 +234,31 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// RESET PASSWORD - Send password reset email
+  /// RESET PASSWORD: emails a link that opens the app to set a new password.
   Future<bool> resetPassword(String email) async {
     try {
-      _isLoading = true;
-      _error = null;
-      notifyListeners();
-
-      await _auth.sendPasswordResetEmail(email: email);
-
-      _isLoading = false;
-      notifyListeners();
+      _start();
+      await db.auth.resetPasswordForEmail(email, redirectTo: passwordResetRedirect);
+      _done();
       return true;
+    } on AuthException catch (e) {
+      _done(_authMessage(e));
+      return false;
     } catch (e) {
-      _error = e.toString();
-      _isLoading = false;
-      notifyListeners();
+      _done(e.toString());
+      return false;
+    }
+  }
+
+  /// Sets the new password after opening a reset link.
+  Future<bool> setNewPassword(String password) async {
+    try {
+      _start();
+      await db.auth.updateUser(UserAttributes(password: password));
+      _done();
+      return true;
+    } on AuthException catch (e) {
+      _done(_authMessage(e));
       return false;
     }
   }
@@ -437,77 +266,51 @@ class AuthProvider extends ChangeNotifier {
   /// GOOGLE SIGN-IN
   Future<Map<String, dynamic>?> signInWithGoogle() async {
     try {
-      _isLoading = true;
-      _error = null;
-      notifyListeners();
-
-      // Clear last used Google account to force account chooser
+      _start();
+      // Clear last used Google account to force the account chooser.
       try {
         await _googleSignIn.signOut();
-      } catch (e) {
-        debugPrint('Google Sign-In: SignOut error before signin: $e');
-      }
+      } catch (_) {}
 
-      // Trigger Google Sign-In flow
-      final GoogleSignInAccount? googleUser = await _googleSignIn.signIn();
-
+      final googleUser = await _googleSignIn.signIn();
       if (googleUser == null) {
-        // User canceled the sign-in
-        _isLoading = false;
-        notifyListeners();
+        _done(); // cancelled
         return null;
       }
+      final googleAuth = await googleUser.authentication;
+      final idToken = googleAuth.idToken;
+      if (idToken == null) throw Exception('Google did not return an ID token');
 
-      // Obtain auth details
-      final GoogleSignInAuthentication googleAuth =
-          await googleUser.authentication;
-
-      // Create credential
-      final credential = GoogleAuthProvider.credential(
+      final res = await db.auth.signInWithIdToken(
+        provider: OAuthProvider.google,
+        idToken: idToken,
         accessToken: googleAuth.accessToken,
-        idToken: googleAuth.idToken,
       );
-
-      // Sign in to Firebase with Google credentials
-      final userCredential = await _auth.signInWithCredential(credential);
-      final user = userCredential.user;
-
+      final user = res.user;
       if (user == null) throw Exception('Google sign-in failed');
 
-      // Check if user exists in Firestore
-      final docSnap = await _userDoc(user.uid).get();
-
-      if (!docSnap.exists) {
-        // New user - need to complete profile with user type
-        _isLoading = false;
-        notifyListeners();
+      if (await _loadOwnProfile() == null) {
+        _done();
         return {
           'isNewUser': true,
-          'uid': user.uid,
-          'name': user.displayName ?? '',
-          'email': user.email ?? '',
-          'photoUrl': user.photoURL,
+          'uid': user.id,
+          'name': googleUser.displayName ?? displayName ?? '',
+          'email': user.email ?? googleUser.email,
+          'photoUrl': googleUser.photoUrl ?? photoUrl,
         };
       }
-
-      // Existing user - load profile
-      _userProfile = plainData(docSnap);
-      _isLoading = false;
-      notifyListeners();
-
-      return {
-        'isNewUser': false,
-        'userType': _userProfile?['user_type'],
-      };
+      _done();
+      return {'isNewUser': false, 'userType': _userProfile?['user_type']};
+    } on AuthException catch (e) {
+      _done(_authMessage(e));
+      return null;
     } catch (e) {
-      _error = e.toString();
-      _isLoading = false;
-      notifyListeners();
+      _done(e.toString());
       return null;
     }
   }
 
-  /// Complete Google Sign-In registration with user type, optional password, and optional cnic
+  /// Completes Google sign-up with user type, optional password and optional CNIC.
   Future<bool> completeGoogleSignUp({
     required String userType,
     String? phone,
@@ -515,43 +318,35 @@ class AuthProvider extends ChangeNotifier {
     String? cnic,
   }) async {
     try {
-      _isLoading = true;
-      _error = null;
-      notifyListeners();
-
-      final user = _auth.currentUser;
+      _start();
+      final user = _user;
       if (user == null) throw Exception('No user found');
 
       if (password != null && password.trim().isNotEmpty) {
         try {
-          await user.updatePassword(password.trim());
-        } catch (pwErr) {
-          print('Error setting password for Google account: $pwErr');
+          await db.auth.updateUser(UserAttributes(password: password.trim()));
+        } catch (e) {
+          debugPrint('Error setting password for Google account: $e');
         }
       }
 
-      final profileData = {
-        'id': user.uid,
-        'name': user.displayName ?? '',
+      // The database forces new mechanics to 'pending' (bug #1).
+      await db.from('profiles').insert({
+        'id': user.id,
+        'name': displayName ?? '',
         'email': user.email ?? '',
         'phone': phone ?? '',
         'user_type': userType,
-        'cnic': cnic ?? '',
-        'profile_image': user.photoURL,
-        // Mechanics always start pending; only an admin approves (bug #1).
-        if (userType == AppConstants.userTypeMechanic) 'approval_status': 'pending',
-      };
-
-      await _userDoc(user.uid).set({...profileData, ..._newStamps});
-      _userProfile = profileData;
-
-      _isLoading = false;
-      notifyListeners();
+        'profile_image': photoUrl,
+      });
+      if (cnic != null && cnic.isNotEmpty) {
+        await db.from('profile_private').upsert({'id': user.id, 'cnic': cnic});
+      }
+      await _loadOwnProfile();
+      _done();
       return true;
     } catch (e) {
-      _error = e.toString();
-      _isLoading = false;
-      notifyListeners();
+      _done(e.toString());
       return false;
     }
   }

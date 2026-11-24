@@ -1,8 +1,7 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import 'dart:async';
+import 'package:mechaline/services/db.dart';
 import 'package:flutter/foundation.dart';
-import 'dart:math' as math;
 
 class NotificationService {
   static final NotificationService _instance = NotificationService._internal();
@@ -11,8 +10,7 @@ class NotificationService {
 
   final FlutterLocalNotificationsPlugin _notifications =
       FlutterLocalNotificationsPlugin();
-  final FirebaseFirestore _db = FirebaseFirestore.instance;
-  final FirebaseAuth _auth = FirebaseAuth.instance;
+  StreamSubscription<List<Map<String, dynamic>>>? _jobsSub;
 
   bool _isInitialized = false;
 
@@ -75,89 +73,41 @@ class NotificationService {
         payload: payload);
   }
 
-  // Calculate distance between two coordinates in kilometers
-  double _calculateDistance(
-      double lat1, double lon1, double lat2, double lon2) {
-    const p = 0.017453292519943295; // Math.PI / 180
-    final a = 0.5 -
-        math.cos((lat2 - lat1) * p) / 2 +
-        math.cos(lat1 * p) *
-            math.cos(lat2 * p) *
-            (1 - math.cos((lon2 - lon1) * p)) /
-            2;
-    return 12742 * math.asin(math.sqrt(a)); // 2 * R; R = 6371 km
-  }
 
+  /// While the app is open, shows a local notification for each new job this
+  /// mechanic can take (the database decides which ones: nearby or direct).
   Future<void> startListeningForNearbyJobs() async {
-    final uid = _auth.currentUser?.uid;
-    if (uid == null) return;
-
-    // Get mechanic's profile to check if they're a mechanic
-    final mechanicDoc = await _db.collection('users').doc(uid).get();
-    if (!mechanicDoc.exists || mechanicDoc.data()?['user_type'] != 'mechanic') {
-      return;
-    }
-
-    // Get mechanic's location
-    final mechanicLocation = mechanicDoc.data()?['location'] as Map?;
-    final approvalStatus = mechanicDoc.data()?['approval_status'] ?? 'approved';
-    if (mechanicLocation == null || approvalStatus == 'pending') return;
-
-    final double? mechanicLat = (mechanicLocation['lat'] ?? mechanicLocation['latitude']) != null
-        ? double.tryParse((mechanicLocation['lat'] ?? mechanicLocation['latitude']).toString())
-        : null;
-    final double? mechanicLon = (mechanicLocation['lng'] ?? mechanicLocation['longitude']) != null
-        ? double.tryParse((mechanicLocation['lng'] ?? mechanicLocation['longitude']).toString())
-        : null;
-    if (mechanicLat == null || mechanicLon == null) return;
-
-    // Listen for new service requests
-    _db
-        .collection('serviceRequests')
-        .where('status', isEqualTo: 'pending')
-        .orderBy('created_at', descending: true)
-        .limit(10)
-        .snapshots()
-        .listen((snapshot) async {
-      for (var change in snapshot.docChanges) {
-        if (change.type == DocumentChangeType.added) {
-          final data = change.doc.data();
-          if (data == null) continue;
-
-          final jobLat = (data['latitude'] ?? data['lat']) != null
-              ? double.tryParse((data['latitude'] ?? data['lat']).toString())
-              : null;
-          final jobLon = (data['longitude'] ?? data['lng']) != null
-              ? double.tryParse((data['longitude'] ?? data['lng']).toString())
-              : null;
-          if (jobLat == null || jobLon == null) continue;
-
-          final targetMechanicId = data['target_mechanic_id']?.toString();
-          if (targetMechanicId != null && targetMechanicId.isNotEmpty) {
-            if (targetMechanicId != uid) continue; // Only notify the target mechanic shop!
-          }
-
-          // Calculate distance
-          final distance =
-              _calculateDistance(mechanicLat, mechanicLon, jobLat, jobLon);
-
-          // Notify if targeted or within 50 km broadcast radius
-          if (targetMechanicId == uid || distance <= 50) {
-            final title = data['title'] ?? 'New Service Request';
-            final address = data['address'] ?? 'Near your location';
-
-            await showNotification(
-              id: change.doc.id.hashCode,
-              title: targetMechanicId == uid ? '📌 Direct Job Booking!' : '🔧 New Job Nearby!',
-              body: '$title - ${distance.toStringAsFixed(1)} km away\n$address',
-              payload: change.doc.id,
-            );
-          }
-        }
+    if (currentUid == null) return;
+    await _jobsSub?.cancel();
+    Set<String>? seen;
+    _jobsSub = db
+        .from('service_requests')
+        .stream(primaryKey: ['id'])
+        .eq('status', 'pending')
+        .listen((list) async {
+      final open = await db.rpc('nearby_requests') as List;
+      final ids = {for (final r in open) r['id'] as String};
+      if (seen == null) {
+        seen = ids; // jobs already open when listening started
+        return;
       }
+      for (final r in open) {
+        final id = r['id'] as String;
+        if (!seen!.add(id)) continue;
+        final direct = r['target_mechanic_id'] == currentUid;
+        await showNotification(
+          id: id.hashCode,
+          title: direct ? '📌 Direct Job Booking!' : '🔧 New Job Nearby!',
+          body: '${r['title'] ?? 'New Service Request'}\n${r['address'] ?? 'Near your location'}',
+          payload: id,
+        );
+      }
+      seen!.retainAll(ids);
     });
   }
 
+  /// Phase 6: push to nearby mechanics from the server
+  /// (nearby_mechanics_for_request gives them nearest first).
   Future<void> notifyNewServiceRequest({
     required String requestId,
     required String title,
@@ -165,49 +115,7 @@ class NotificationService {
     required double longitude,
     required String address,
     String? targetMechanicId,
-  }) async {
-    // If targeted to a specific mechanic shop, notify ONLY that mechanic
-    if (targetMechanicId != null && targetMechanicId.isNotEmpty) {
-      final mechanicDoc = await _db.collection('users').doc(targetMechanicId).get();
-      if (mechanicDoc.exists) {
-        debugPrint('Direct notification sent to target mechanic: $targetMechanicId for job: $title');
-      }
-      return;
-    }
-
-    // Otherwise broadcast to all mechanics within 50 km
-    final mechanicsSnap = await _db
-        .collection('users')
-        .where('user_type', isEqualTo: 'mechanic')
-        .get();
-
-    for (var mechanicDoc in mechanicsSnap.docs) {
-      final mechanicData = mechanicDoc.data();
-      final approvalStatus = mechanicData['approval_status'] ?? 'approved';
-      if (approvalStatus == 'pending') continue;
-
-      final mechanicLocation = mechanicData['location'] as Map?;
-      if (mechanicLocation == null) continue;
-
-      final double? mechanicLat = (mechanicLocation['lat'] ?? mechanicLocation['latitude']) != null
-          ? double.tryParse((mechanicLocation['lat'] ?? mechanicLocation['latitude']).toString())
-          : null;
-      final double? mechanicLon = (mechanicLocation['lng'] ?? mechanicLocation['longitude']) != null
-          ? double.tryParse((mechanicLocation['lng'] ?? mechanicLocation['longitude']).toString())
-          : null;
-      if (mechanicLat == null || mechanicLon == null) continue;
-
-      // Calculate distance
-      final distance =
-          _calculateDistance(mechanicLat, mechanicLon, latitude, longitude);
-
-      // Send notification if within 50 km broadcast radius and notifications enabled
-      if (distance <= 50 && (mechanicData['notifications_enabled'] ?? true)) {
-        debugPrint(
-            'Would notify ${mechanicDoc.id}: $title is ${distance.toStringAsFixed(1)} km away');
-      }
-    }
-  }
+  }) async {}
 
   /// Notify client when mechanic accepts their job
   Future<void> notifyJobAccepted({

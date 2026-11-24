@@ -211,6 +211,15 @@ Make the script **re-runnable** (wipe and reload), because it runs many times du
 
 **Gate:** checklist §5 A (accounts) including an imported old email user and an imported old Google user.
 
+**Status (2026-11-23): Phases 3 and 4 done together, phone testing pending.** Imported users have new Supabase ids, so a Supabase-signed-in user can't use Firebase data: there is no bridge, so auth and every data domain moved in one step.
+- `pubspec.yaml`: `supabase_flutter` added; `cloud_firestore`, `firebase_auth`, `firebase_storage` removed (`firebase_core` stays for Phase 6 push). `lib/` has no Firestore/Firebase Auth/Storage code left.
+- `lib/services/db.dart`: client, row → app map (timestamps as `DateTime`), signed-URL cache. `lib/services/profile_data.dart`: profile adapter (adds `location` map and computed `is_online`, merges `profile_private` for the owner) and the update splitter (`location` → latitude/longitude, CNIC/license/dob → `profile_private`, unknown keys dropped).
+- Auth: email/password, Google via `signInWithIdToken` (web client id as `serverClientId`), password reset by email link → `com.mechaline.mcp://reset-password` deep link → "Set a new password" dialog (`main.dart`). Wrong-password message tells imported users to use Forgot password.
+- Requests: create (+ photos to bucket paths), `accept_request` (FCFS: "Job already taken" drops it from the list), status updates, `complete_request` (payment + totals in the database), nearby jobs/mechanics via RPC. Realtime via `.stream()`.
+- Chats: `get_or_create_chat`, messages with image/voice uploads, signed URLs for display, system messages, old-chat cleanup. Fares, reviews, payments on their tables.
+- Removed unused code: `auth_service.dart`, `firestore_utils.dart`, payment transactions/sync helpers, `createChatSession`, chat migration helper, location Firestore writes.
+- Known: jobs taken by another mechanic stay in a mechanic's list until the next refresh or an Accept tap (RLS hides the change from them). Imported chat shows the import time.
+
 ### Phase 4: Data and realtime one domain at a time
 Rewrite each service's internals with `supabase_flutter`. Screens don't change (that's the point of Phase 1). Order matters, because each depends on the previous one:
 

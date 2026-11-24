@@ -51,6 +51,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- Password-reset email links open the app (Supabase redirect) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.mechaline.mcp" android:host="reset-password" />
+            </intent-filter>
+
         </activity>
 
         <!-- Required for Flutter v2+ embedding -->

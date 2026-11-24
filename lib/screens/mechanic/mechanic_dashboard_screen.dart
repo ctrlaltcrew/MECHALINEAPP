@@ -478,9 +478,18 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
                           );
                         }
                       } catch (e) {
+                        // Another mechanic won it: drop it from this list.
+                        final taken = e.toString().contains('already taken');
+                        if (taken && mounted) {
+                          setState(() => _activeRequests
+                              .removeWhere((r) => r.id == request.id));
+                        }
                         if (mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Error: $e')),
+                            SnackBar(
+                                content: Text(taken
+                                    ? 'Job already taken by another mechanic'
+                                    : 'Error: $e')),
                           );
                         }
                       }
