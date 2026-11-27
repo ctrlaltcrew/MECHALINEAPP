@@ -4,7 +4,6 @@ import 'package:mechaline/models/service_request.dart';
 import 'package:mechaline/models/user.dart' as app_models;
 import 'package:mechaline/services/db.dart';
 import 'package:mechaline/services/profile_data.dart';
-import 'package:mechaline/services/notification_service.dart';
 import 'package:mechaline/services/chat_service.dart';
 
 const _activeJobStatuses = ['accepted', 'on_the_way', 'arrived', 'in_progress'];
@@ -140,19 +139,7 @@ class ServiceRequestService {
       }
       await db.from('service_requests').update({'images': paths}).eq('id', requestId);
     }
-
-    try {
-      await NotificationService().notifyNewServiceRequest(
-        requestId: requestId,
-        title: title,
-        latitude: latitude,
-        longitude: longitude,
-        address: address,
-        targetMechanicId: targetMechanicId,
-      );
-    } catch (e) {
-      debugPrint('Error sending notifications: $e');
-    }
+    // Pushes to nearby mechanics are sent by the database (send-push).
   }
 
   // -------------------------
@@ -178,17 +165,13 @@ class ServiceRequestService {
     try {
       final r = await db
           .from('service_requests')
-          .select('client_id, mechanic_id, title, mechanic:profiles!service_requests_mechanic_id_fkey(name)')
+          .select('client_id, mechanic_id')
           .eq('id', requestId)
           .maybeSingle();
       if (r == null || r['client_id'] == null || r['mechanic_id'] == null) return;
-      final clientId = r['client_id'] as String;
-      final mechanicName = (r['mechanic'] as Map?)?['name'] ?? 'Mechanic';
-      final serviceTitle = r['title'] ?? 'service';
-
       final chatService = ChatService();
       final chatId = await chatService.createChat(
-        clientId: clientId,
+        clientId: r['client_id'] as String,
         mechanicId: r['mechanic_id'] as String,
         serviceRequestId: requestId,
       );
@@ -197,30 +180,22 @@ class ServiceRequestService {
         case 'in_progress':
           await chatService.sendSystemMessage(
               chatId: chatId, message: '🔧 Mechanic has started working on your vehicle');
-          await NotificationService()
-              .notifyWorkInProgress(clientId: clientId, mechanicName: mechanicName);
           break;
         case 'on_the_way':
           await chatService.sendSystemMessage(
               chatId: chatId, message: '🚗 Mechanic is on the way to your location');
-          await NotificationService()
-              .notifyMechanicEnRoute(clientId: clientId, mechanicName: mechanicName);
           break;
         case 'arrived':
           await chatService.sendSystemMessage(
               chatId: chatId, message: '📍 Mechanic has arrived at your location');
-          await NotificationService()
-              .notifyMechanicArrived(clientId: clientId, mechanicName: mechanicName);
           break;
         case 'completed':
           await chatService.sendSystemMessage(
               chatId: chatId, message: '✅ Work completed! Please review the service.');
-          await NotificationService().notifyWorkCompleted(
-              clientId: clientId, mechanicName: mechanicName, serviceTitle: serviceTitle);
           break;
       }
     } catch (e) {
-      debugPrint('Error sending status update notification: $e');
+      debugPrint('Error sending status chat message: $e');
     }
   }
 
@@ -236,21 +211,6 @@ class ServiceRequestService {
       'p_estimated_cost': estimatedCost,
     }) as bool;
     if (!won) throw Exception('Job already taken by another mechanic');
-
-    try {
-      final r = await db
-          .from('service_requests')
-          .select('client_id, title, mechanic:profiles!service_requests_mechanic_id_fkey(name)')
-          .eq('id', requestId)
-          .single();
-      await NotificationService().notifyJobAccepted(
-        clientId: r['client_id'] as String,
-        mechanicName: (r['mechanic'] as Map?)?['name'] ?? 'Mechanic',
-        serviceTitle: r['title'] ?? 'service request',
-      );
-    } catch (e) {
-      debugPrint('Error sending job accepted notification: $e');
-    }
   }
 
   // -------------------------

@@ -4,6 +4,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:mechaline/services/db.dart';
 import 'package:mechaline/services/profile_data.dart';
+import 'package:mechaline/services/notification_service.dart';
 
 /// Web OAuth client from google-services.json (client_type 3). Supabase checks
 /// the Google ID token's audience against the client IDs set in its dashboard.
@@ -39,7 +40,12 @@ class AuthProvider extends ChangeNotifier {
   Map<String, dynamic>? get userProfile => _userProfile;
 
   AuthProvider() {
-    _authSub = db.auth.onAuthStateChange.listen((_) {
+    _authSub = db.auth.onAuthStateChange.listen((s) {
+      if (s.session != null &&
+          (s.event == AuthChangeEvent.signedIn ||
+              s.event == AuthChangeEvent.initialSession)) {
+        NotificationService().registerDevice();
+      }
       notifyListeners(); // auto-login / auto-logout
     });
   }
@@ -145,6 +151,7 @@ class AuthProvider extends ChangeNotifier {
     try {
       await setOnline(false);
     } catch (_) {}
+    await NotificationService().unregisterDevice();
     try {
       await db.auth.signOut();
       await _googleSignIn.signOut();

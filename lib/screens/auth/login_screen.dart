@@ -3,6 +3,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/screens/auth/register_screen.dart';
+import 'package:mechaline/screens/admin/admin_approvals_screen.dart';
 import 'package:mechaline/screens/client/client_dashboard_screen.dart';
 import 'package:mechaline/screens/mechanic/mechanic_dashboard_screen.dart';
 import 'package:mechaline/utils/constants.dart';
@@ -71,6 +72,11 @@ class _LoginScreenState extends State<LoginScreen> {
         Navigator.pushReplacement(
           context,
           MaterialPageRoute(builder: (_) => const MechanicDashboardScreen()),
+        );
+      } else if (userType == AppConstants.userTypeAdmin) {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (_) => const AdminApprovalsScreen()),
         );
       } else {
         if (mounted) {
@@ -345,6 +351,11 @@ class _LoginScreenState extends State<LoginScreen> {
         Navigator.pushReplacement(
           context,
           MaterialPageRoute(builder: (_) => const MechanicDashboardScreen()),
+        );
+      } else if (userType == AppConstants.userTypeAdmin) {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (_) => const AdminApprovalsScreen()),
         );
       }
     }

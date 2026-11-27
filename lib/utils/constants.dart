@@ -166,6 +166,7 @@ class AppConstants {
   // User types (Firebase / Firestore)
   static const String userTypeClient = 'client';
   static const String userTypeMechanic = 'mechanic';
+  static const String userTypeAdmin = 'admin';
 
   // Service status (Firestore)
   static const String statusPending = 'pending';

@@ -42,6 +42,7 @@ dependencies:
 
   # Notifications
   flutter_local_notifications: ^19.4.0  # ✅ Stable version
+  firebase_messaging: ^16.7.1
 
 dependency_overrides:
   record_linux: ^1.2.1

@@ -295,6 +295,18 @@ Firestore → Supabase cheat sheet:
 **Rollback:** re-publish the previous Firestore rules and re-enable Firebase sign-ups; the old Play version works again at once. Anything users created in Supabase after the cutover would not exist in Firebase.
 
 ### Phase 6: Notifications and cleanup
+**Status (built, not yet deployed or tested):**
+- Database: `supabase/migrations/20261128000000_push.sql` adds `device_tokens` with the register/unregister RPCs, and a `push_event` trigger that uses pg_net to post events to the function. The trigger only fires once two Vault secrets exist: `push_url` and `push_secret`.
+- Edge Function: `supabase/functions/send-push`. It chooses the recipients for every event in the table below and sends through FCM HTTP v1.
+- App changes:
+  - `firebase_messaging` is added. The app saves the phone's token after sign-in and removes it on logout.
+  - Pushes that arrive while the app is open are shown with local notifications.
+  - "job_taken" removes the job from other mechanics' lists immediately; the 15 s refresh stays as a fallback.
+  - The old local-only notify calls and the open-app job listener are gone.
+- Admin: users with `user_type = 'admin'` open on a "Pending mechanics" screen with Approve and Reject buttons.
+- Kept until after Phase 5, because the import still needs them: the `firebase_uid` column, `firestore.rules`, `storage.rules` and `firebase.json`.
+- Not done: tapping a push only opens the app; it doesn't go to a particular screen.
+
 - **Push notifications** (bug #3, agreed fix): Supabase has no push service of its own. Keep `firebase_core` + add `firebase_messaging` for **FCM push only** (Firebase stays only as the push carrier, with no data in it). Steps:
   1. `device_tokens` table (user_id, fcm_token, platform, updated_at). The app saves its token after login and removes it on logout.
   2. Supabase **Edge Function `send-push`**, called by database webhooks:

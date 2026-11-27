@@ -35,6 +35,7 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
   StreamSubscription? _pendingJobsSub;
   Timer? _heartbeat;
   Timer? _jobsRefresh;
+  StreamSubscription<Map<String, dynamic>>? _pushSub;
 
   @override
   void initState() {
@@ -51,12 +52,21 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
       if (mounted) _loadActiveRequests();
     });
     // A job another mechanic takes is hidden from this one by RLS, so no
-    // realtime event arrives; a quiet reload drops it within 15 s.
+    // realtime event arrives. The server's "job_taken" push removes it at
+    // once; the quiet reload is the fallback when a push is missed.
     _jobsRefresh = Timer.periodic(const Duration(seconds: 15), (_) {
       if (mounted) _loadActiveRequests(silent: true);
     });
-    // Start listening for nearby job notifications
-    NotificationService().startListeningForNearbyJobs();
+    _pushSub = NotificationService().events.listen((data) {
+      if (!mounted) return;
+      if (data['type'] == 'job_taken') {
+        setState(() => _activeRequests = _activeRequests
+            .where((r) => r.id != data['request_id'])
+            .toList());
+      } else if (data['type'] == 'new_job') {
+        _loadActiveRequests(silent: true);
+      }
+    });
 
     // Check for mandatory profile fields
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -69,6 +79,7 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
     _pendingJobsSub?.cancel();
     _heartbeat?.cancel();
     _jobsRefresh?.cancel();
+    _pushSub?.cancel();
     super.dispose();
   }
 
