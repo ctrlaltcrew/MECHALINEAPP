@@ -935,9 +935,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
           if (finalCost != null) {
             calculatedSpent += double.tryParse(finalCost.toString()) ?? 0.0;
           }
-        } else if (status == 'pending' ||
-            status == 'accepted' ||
-            status == 'in_progress') {
+        } else if (status == 'pending' || activeJobStatuses.contains(status)) {
           active++;
         }
       }
@@ -1276,7 +1274,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
         ),
         content: StreamBuilder<List<Map<String, dynamic>>>(
           stream: ServiceRequestService().watchRequests(
-              clientId: uid, statuses: ['pending', 'accepted', 'in_progress']),
+              clientId: uid, statuses: ['pending', ...activeJobStatuses]),
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
               return const Center(child: CircularProgressIndicator());
@@ -1418,6 +1416,8 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
         return Colors.orange;
       case 'accepted':
         return AppColors.primary;
+      case 'on_the_way':
+      case 'arrived':
       case 'in_progress':
         return Colors.blue;
       case 'completed':

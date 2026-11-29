@@ -7,6 +7,7 @@ import 'package:mechaline/screens/admin/admin_approvals_screen.dart';
 import 'package:mechaline/screens/client/client_dashboard_screen.dart';
 import 'package:mechaline/screens/mechanic/mechanic_dashboard_screen.dart';
 import 'package:mechaline/utils/constants.dart';
+import 'package:mechaline/services/notification_service.dart';
 import 'package:mechaline/widgets/app_logo.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -67,11 +68,13 @@ class _SplashScreenState extends State<SplashScreen>
             Navigator.of(context).pushReplacement(
               MaterialPageRoute(builder: (_) => const ClientDashboardScreen()),
             );
+            NotificationService().openInitialPush();
           } else if (userType == AppConstants.userTypeMechanic) {
             Navigator.of(context).pushReplacement(
               MaterialPageRoute(
                   builder: (_) => const MechanicDashboardScreen()),
             );
+            NotificationService().openInitialPush();
           } else if (userType == AppConstants.userTypeAdmin) {
             Navigator.of(context).pushReplacement(
               MaterialPageRoute(builder: (_) => const AdminApprovalsScreen()),

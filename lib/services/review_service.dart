@@ -1,3 +1,4 @@
+import 'package:mechaline/models/review.dart';
 import 'package:mechaline/services/db.dart';
 
 class ReviewService {
@@ -31,6 +32,17 @@ class ReviewService {
         .eq('service_request_id', serviceRequestId)
         .maybeSingle();
     return r == null ? null : row(r);
+  }
+
+  /// A mechanic's reviews, newest first.
+  Future<List<Review>> getMechanicReviews(String mechanicId, {int limit = 50}) async {
+    final res = await db
+        .from('reviews')
+        .select()
+        .eq('mechanic_id', mechanicId)
+        .order('created_at', ascending: false)
+        .limit(limit);
+    return res.map((r) => Review.fromMap(row(r))).toList();
   }
 
   /// Average rating (0 when none) and number of reviews for a mechanic.

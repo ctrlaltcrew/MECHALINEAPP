@@ -807,8 +807,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                             activeRequestCount = docs.where((d) {
                               final st = d['status'];
                               return st == 'pending' ||
-                                  st == 'accepted' ||
-                                  st == 'in_progress';
+                                  activeJobStatuses.contains(st);
                             }).length;
 
                             if (fareSnapshot.hasData) {
@@ -3330,8 +3329,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                                   decoration: BoxDecoration(
                                     color: status == 'pending'
                                         ? Colors.orange[100]
-                                        : (status == 'accepted' ||
-                                                status == 'in_progress'
+                                        : (activeJobStatuses.contains(status)
                                             ? Colors.blue[100]
                                             : Colors.green[100]),
                                     borderRadius: BorderRadius.circular(6),
@@ -3343,8 +3341,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                                       fontWeight: FontWeight.bold,
                                       color: status == 'pending'
                                           ? Colors.orange[900]
-                                          : (status == 'accepted' ||
-                                                  status == 'in_progress'
+                                          : (activeJobStatuses.contains(status)
                                               ? Colors.blue[900]
                                               : Colors.green[900]),
                                     ),

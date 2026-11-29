@@ -6,7 +6,8 @@ import 'package:mechaline/services/db.dart';
 import 'package:mechaline/services/profile_data.dart';
 import 'package:mechaline/services/chat_service.dart';
 
-const _activeJobStatuses = ['accepted', 'on_the_way', 'arrived', 'in_progress'];
+/// A mechanic is working on these (accepted until completed).
+const activeJobStatuses = ['accepted', 'on_the_way', 'arrived', 'in_progress'];
 
 class ServiceRequestService {
   ServiceRequest _model(Map<String, dynamic> r) {
@@ -79,7 +80,7 @@ class ServiceRequestService {
         .from('service_requests')
         .select('*, client:profiles!service_requests_client_id_fkey(*)')
         .eq('mechanic_id', uid)
-        .inFilter('status', _activeJobStatuses);
+        .inFilter('status', activeJobStatuses);
     return res.map(_model).toList();
   }
 

@@ -326,12 +326,13 @@ Firestore → Supabase cheat sheet:
 - **Admin approval:** an authenticated admin approves or rejects mechanics through `set_mechanic_approval`. The admin signs in like a normal user, with a `user_type = 'admin'` account made by hand. Either add a small "Pending mechanics" screen shown only to admins (list `approval_status = 'pending'` → Approve/Reject), or build a separate admin web panel later. Both use the same RPC, and approval triggers the push to the mechanic.
 
 ### Follow-up todo (agreed, do last: after Phases 5 and 6, including FCM push)
-- [ ] **Instant "job taken" while the app is open.** Today the mechanic dashboard re-checks every 15 s, because RLS hides a job from other mechanics once it is taken, so realtime never tells them. Fix: a database trigger on `service_requests` sends a Realtime **Broadcast** (`realtime.send`) on a `jobs` channel with `{request_id, status}` when a pending job is accepted or cancelled. The dashboard listens and removes that job at once. No Edge Function needed. Keep the 15 s refresh as a fallback.
-- [ ] **"Job taken" push when the app is closed:** part of Phase 6 `send-push` (table above).
-- [ ] **Price on accept:** tapping Accept asks "Your price for this job (Rs)". It saves the estimate and creates the first fare proposal, so the client sees a price straight away. Removes the hardcoded `?? 100`.
-- [ ] **"On the way" and "Arrived" buttons** for the mechanic (accepted → on_the_way → arrived → in_progress → completed). The service and system chat messages already exist; only the buttons and the client's live status view are missing.
-- [ ] **Price list (optional):** a few "service – from Rs X" lines on the mechanic profile, shown on their Explore / workshop page.
-- [ ] `workshop_details_screen.dart` shows a hardcoded `_reviewsList`; load real reviews instead.
+Done on 2026-11-29: all items below, plus tapping a push opens its job or chat. Needs `supabase db push --remote` for `20261129000000_price_list.sql`.
+- [x] **Instant "job taken" while the app is open.** Today the mechanic dashboard re-checks every 15 s, because RLS hides a job from other mechanics once it is taken, so realtime never tells them. Fix: a database trigger on `service_requests` sends a Realtime **Broadcast** (`realtime.send`) on a `jobs` channel with `{request_id, status}` when a pending job is accepted or cancelled. The dashboard listens and removes that job at once. No Edge Function needed. Keep the 15 s refresh as a fallback.
+- [x] **"Job taken" push when the app is closed:** part of Phase 6 `send-push` (table above).
+- [x] **Price on accept:** tapping Accept asks "Your price for this job (Rs)". It saves the estimate and creates the first fare proposal, so the client sees a price straight away. Removes the hardcoded `?? 100`.
+- [x] **"On the way" and "Arrived" buttons** for the mechanic (accepted → on_the_way → arrived → in_progress → completed). The service and system chat messages already exist; only the buttons and the client's live status view are missing.
+- [x] **Price list (optional):** a few "service – from Rs X" lines on the mechanic profile, shown on their Explore / workshop page.
+- [x] `workshop_details_screen.dart` showed a hardcoded `_reviewsList`; load real reviews instead.
 
 ---
 

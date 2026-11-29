@@ -146,7 +146,7 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
           if (archived == true) return false;
 
           // Include all statuses except cancelled and completed (unless just completed)
-          return ['pending', 'accepted', 'in_progress'].contains(status) ||
+          return ['pending', ...activeJobStatuses].contains(status) ||
               (status == 'completed' && data['reviewed'] != true);
         }).toList();
 
@@ -203,7 +203,7 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
             request.mechanicId ?? fare?.mechanicId ?? request.targetMechanicId;
         final bool isFareConfirmed =
             (fare != null && fare.isBothConfirmed) ||
-                request.status == 'in_progress';
+                ['on_the_way', 'arrived', 'in_progress'].contains(request.status);
 
         if (mechanicId != null && mechanicId.isNotEmpty) {
           return StreamBuilder<Map<String, dynamic>?>(
@@ -1000,6 +1000,12 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
           currentStage = 3;
           if (request.status == 'in_progress') {
             stageMessage = '🔧 Work in progress';
+            stageColor = Colors.green;
+          } else if (request.status == 'on_the_way') {
+            stageMessage = '🚗 Mechanic is on the way';
+            stageColor = Colors.blue;
+          } else if (request.status == 'arrived') {
+            stageMessage = '📍 Mechanic has arrived';
             stageColor = Colors.green;
           } else {
             stageMessage = '✅ Fare agreed - Ready to start';

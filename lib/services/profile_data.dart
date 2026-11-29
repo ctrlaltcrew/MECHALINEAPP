@@ -6,7 +6,7 @@ const _profileColumns = {
   'profile_image', 'shop_name', 'latitude', 'longitude', 'skills',
   'experience_years', 'offers_cargo', 'kyc_completed', 'max_distance_km',
   'is_available', 'last_seen', 'vehicle_type', 'vehicle_make', 'vehicle_model',
-  'vehicle_year', 'notifications_enabled',
+  'vehicle_year', 'notifications_enabled', 'price_list',
 };
 const _privateColumns = {'cnic', 'license_number', 'dob'};
 

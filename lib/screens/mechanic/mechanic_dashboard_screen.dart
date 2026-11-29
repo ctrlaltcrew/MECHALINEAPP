@@ -6,6 +6,8 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/providers/theme_provider.dart';
 import 'package:mechaline/services/service_request_service.dart';
+import 'package:mechaline/services/fare_service.dart';
+import 'package:mechaline/services/db.dart';
 import 'package:mechaline/services/notification_service.dart';
 import 'package:mechaline/models/service_request.dart';
 
@@ -90,6 +92,46 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
     auth
         .setOnline(auth.userProfile?['is_available'] != false)
         .catchError((e) => debugPrint('Heartbeat failed: $e'));
+  }
+
+  /// Asks the mechanic's price for [request] before accepting; null if cancelled.
+  Future<double?> _askPrice(ServiceRequest request) {
+    final controller = TextEditingController();
+    String? error;
+    return showDialog<double>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Your price for this job'),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              prefixText: 'Rs ',
+              hintText: 'e.g. 2500',
+              errorText: error,
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () {
+                final v = double.tryParse(controller.text.trim());
+                if (v == null || v <= 0) {
+                  setDialogState(() => error = 'Enter a price above 0');
+                  return;
+                }
+                Navigator.pop(context, v);
+              },
+              child: const Text('Accept Job'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   /// True when [next] shows the same jobs as the list on screen, so a quiet
@@ -480,16 +522,31 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
                   alignment: Alignment.bottomRight,
                   child: ElevatedButton(
                     onPressed: () async {
+                      final price = await _askPrice(request);
+                      if (price == null || !mounted) return;
                       try {
-                        // Show loading
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(content: Text('Accepting job...')),
                         );
 
                         await _serviceRequestService.acceptServiceRequest(
                           requestId: request.id,
-                          estimatedCost: request.estimatedCost ?? 100.0,
+                          estimatedCost: price,
                         );
+                        // The price is the first fare proposal; the client
+                        // accepts or counters it. The job is ours even if this fails.
+                        try {
+                          await FareService().submitFare(
+                            serviceRequestId: request.id,
+                            mechanicId: currentUid!,
+                            clientId: request.clientId,
+                            amount: price,
+                            description: 'Initial quote',
+                            byMechanic: true,
+                          );
+                        } catch (e) {
+                          debugPrint('Initial fare failed: $e');
+                        }
 
                         // Remove from list immediately
                         setState(() {

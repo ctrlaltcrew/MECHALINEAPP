@@ -479,6 +479,14 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
           ),
           _buildMenuItem(
             context,
+            'Price List',
+            subtitle: 'Typical prices shown on your workshop page',
+            icon: Icons.sell_outlined,
+            onTap: () => _showPriceListDialog(context),
+            isDarkMode: isDarkMode,
+          ),
+          _buildMenuItem(
+            context,
             'Location & Address',
             subtitle: 'Update your shop location & custom coordinates',
             icon: Icons.location_on_outlined,
@@ -771,6 +779,105 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
     );
   }
 
+  /// Edits "service – from Rs X" lines (profiles.price_list).
+  void _showPriceListDialog(BuildContext context) {
+    final auth = Provider.of<AuthProvider>(context, listen: false);
+    final current = (auth.userProfile?['price_list'] as List?) ?? const [];
+    final rows = [
+      for (final e in current)
+        if (e is Map)
+          (
+            service: TextEditingController(text: '${e['service'] ?? ''}'),
+            price: TextEditingController(
+                text: e['price'] == null ? '' : '${(e['price'] as num).round()}'),
+          )
+    ];
+    if (rows.isEmpty) {
+      rows.add((service: TextEditingController(), price: TextEditingController()));
+    }
+
+    showDialog(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('Price List'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final r in rows)
+                  Row(children: [
+                    Expanded(
+                      flex: 3,
+                      child: TextField(
+                          controller: r.service,
+                          decoration: const InputDecoration(hintText: 'Service')),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 2,
+                      child: TextField(
+                          controller: r.price,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                              hintText: 'From', prefixText: 'Rs ')),
+                    ),
+                    IconButton(
+                      tooltip: 'Remove',
+                      icon: const Icon(Icons.close),
+                      onPressed: () => setDialogState(() => rows.remove(r)),
+                    ),
+                  ]),
+                if (rows.length < 30)
+                  TextButton.icon(
+                    onPressed: () => setDialogState(() => rows.add((
+                          service: TextEditingController(),
+                          price: TextEditingController()
+                        ))),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Add service'),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () async {
+                final list = [
+                  for (final r in rows)
+                    if (r.service.text.trim().isNotEmpty &&
+                        (double.tryParse(r.price.text.trim()) ?? 0) > 0)
+                      {
+                        'service': r.service.text.trim(),
+                        'price': double.parse(r.price.text.trim()),
+                      }
+                ];
+                Navigator.pop(dialogContext);
+                try {
+                  await auth.updateProfile({'price_list': list});
+                  if (mounted) {
+                    ScaffoldMessenger.of(this.context).showSnackBar(
+                        const SnackBar(content: Text('Price list saved')));
+                  }
+                } catch (e) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(this.context)
+                        .showSnackBar(SnackBar(content: Text('Error: $e')));
+                  }
+                }
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _showSkillsDialog(BuildContext context, bool isDarkMode) {
     showDialog(
       context: context,
@@ -996,7 +1103,7 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
               todayEarnings += amount;
             }
           }
-        } else if (status == 'accepted' || status == 'in_progress') {
+        } else if (activeJobStatuses.contains(status)) {
           activeJobs++;
         }
       }

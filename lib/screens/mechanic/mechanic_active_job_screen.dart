@@ -628,42 +628,33 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
                 ),
               ),
               const SizedBox(height: 16),
-              if (job.status == 'accepted') ...[
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: bothFareConfirmed
-                        ? () => _startJob(job, authProvider)
-                        : null,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor:
-                          bothFareConfirmed ? AppColors.success : Colors.grey,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    child: Text(
-                      bothFareConfirmed
-                          ? 'Start Job'
-                          : fareExists
-                              ? 'Waiting for Fare Confirmation'
-                              : 'Propose Fare to Start',
-                    ),
-                  ),
-                ),
-              ] else if (job.status == 'in_progress') ...[
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: () => _completeJob(job, authProvider),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    child: const Text('Complete Job'),
-                  ),
-                ),
-              ],
+              // accepted → on the way → arrived → in progress → completed.
+              // Travel steps are optional (e.g. the client came to the shop).
+              if (job.status == 'accepted' && !bothFareConfirmed)
+                _actionButton(
+                    fareExists
+                        ? 'Waiting for Fare Confirmation'
+                        : 'Propose Fare to Start',
+                    null,
+                    Colors.grey)
+              else if (job.status == 'accepted') ...[
+                _actionButton('🚗 I\'m On the Way',
+                    () => _setStatus(job, 'on_the_way'), AppColors.primary),
+                const SizedBox(height: 8),
+                _actionButton('Start Job',
+                    () => _setStatus(job, 'in_progress'), AppColors.success),
+              ] else if (job.status == 'on_the_way') ...[
+                _actionButton('📍 I\'ve Arrived',
+                    () => _setStatus(job, 'arrived'), AppColors.primary),
+                const SizedBox(height: 8),
+                _actionButton('Start Job',
+                    () => _setStatus(job, 'in_progress'), AppColors.success),
+              ] else if (job.status == 'arrived')
+                _actionButton('Start Job',
+                    () => _setStatus(job, 'in_progress'), AppColors.success)
+              else if (job.status == 'in_progress')
+                _actionButton('Complete Job',
+                    () => _completeJob(job, authProvider), AppColors.primary),
               const SizedBox(height: 8),
               SizedBox(
                 width: double.infinity,
@@ -686,23 +677,37 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
     );
   }
 
-  Future<void> _startJob(ServiceRequest job, AuthProvider authProvider) async {
-    final uid = authProvider.uid;
-    if (uid == null) return;
+  Widget _actionButton(String label, VoidCallback? onPressed, Color color) =>
+      SizedBox(
+        width: double.infinity,
+        child: ElevatedButton(
+          onPressed: onPressed,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: color,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(vertical: 12),
+          ),
+          child: Text(label),
+        ),
+      );
 
+  /// Moves the job one step on. The service adds the chat message; the
+  /// database pushes it to the client.
+  Future<void> _setStatus(ServiceRequest job, String status) async {
+    const done = {
+      'on_the_way': 'Client told you are on the way',
+      'arrived': 'Client told you have arrived',
+      'in_progress': 'Job started successfully',
+    };
     try {
       await _serviceRequestService.updateServiceRequestStatus(
         requestId: job.id,
-        status: 'in_progress',
+        status: status,
       );
-
-      // Reload job data
       await _loadActiveJob();
-
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Job started successfully')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(done[status] ?? 'Updated')));
       }
     } catch (e) {
       if (mounted) {

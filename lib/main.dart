@@ -13,6 +13,8 @@ import 'package:mechaline/screens/auth/register_screen.dart';
 import 'package:mechaline/screens/client/client_dashboard_screen.dart';
 import 'package:mechaline/screens/client/client_profile_screen.dart';
 import 'package:mechaline/screens/client/client_chat_screen.dart';
+import 'package:mechaline/screens/client/client_active_request_screen.dart';
+import 'package:mechaline/screens/mechanic/mechanic_active_job_screen.dart';
 import 'package:mechaline/screens/mechanic/mechanic_dashboard_screen.dart';
 import 'package:mechaline/screens/mechanic/mechanic_profile_screen.dart';
 import 'package:mechaline/models/service_request.dart';
@@ -40,6 +42,7 @@ void main() async {
   if (!kIsWeb) {
     try {
       // Initialize Notification Service for mobile
+      NotificationService().onOpen = _openPush;
       await NotificationService().initialize();
     } catch (e) {
       debugPrint('Notification init error: $e');
@@ -50,6 +53,32 @@ void main() async {
 }
 
 final _navigatorKey = GlobalKey<NavigatorState>();
+
+/// Tapped push → its screen, on top of the home screen. Data comes from send-push.
+Future<void> _openPush(Map<String, dynamic> data) async {
+  final nav = _navigatorKey.currentState;
+  final uid = currentUid;
+  if (nav == null || uid == null) return;
+  nav.popUntil((r) => r.isFirst); // home (dashboard)
+  final type = data['type'];
+  if (type == 'message' && data['chat_id'] != null) {
+    nav.push(MaterialPageRoute(
+        builder: (_) => ClientChatScreen(chatId: data['chat_id'] as String)));
+    return;
+  }
+  if (data['request_id'] == null || type == 'new_job' || type == 'job_taken') {
+    return; // the dashboard is the right place
+  }
+  final me = await db.from('profiles').select('user_type').eq('id', uid).maybeSingle();
+  if (me?['user_type'] == AppConstants.userTypeMechanic) {
+    nav.push(MaterialPageRoute(
+        builder: (_) => Scaffold(
+            appBar: AppBar(title: const Text('Active Job')),
+            body: const MechanicActiveJobScreen())));
+  } else {
+    nav.push(MaterialPageRoute(builder: (_) => const ClientActiveRequestScreen()));
+  }
+}
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});

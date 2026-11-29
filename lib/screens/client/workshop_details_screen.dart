@@ -6,6 +6,9 @@ import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/screens/client/client_chat_screen.dart';
 import 'package:mechaline/screens/client/client_request_service_screen.dart';
 import 'package:mechaline/services/chat_service.dart';
+import 'package:mechaline/services/review_service.dart';
+import 'package:mechaline/services/db.dart';
+import 'package:mechaline/models/review.dart';
 import 'package:mechaline/utils/constants.dart';
 
 class WorkshopDetailsScreen extends StatefulWidget {
@@ -39,29 +42,29 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
     'Jump Start Service',
   ];
 
-  final List<Map<String, String>> _reviewsList = [
-    {
-      'name': 'Bilal Hassan',
-      'time': '12d 4h',
-      'rating': '4.7',
-      'comment':
-          'Excellent service! The mechanic arrived on time and fixed my car quickly. Highly recommended.'
-    },
-    {
-      'name': 'Usman Raza',
-      'time': '12d 4h',
-      'rating': '4.5',
-      'comment':
-          'Friendly mechanic and good customer support. Would definitely use Auto Spot again.'
-    },
-    {
-      'name': 'Ahmed Khan',
-      'time': '12d 4h',
-      'rating': '4.8',
-      'comment':
-          'Battery replacement was completed at my home within 30 minutes. Very convenient!'
-    },
-  ];
+  late final Future<List<Review>> _reviews = widget.workshop == null
+      ? Future.value(const [])
+      : ReviewService().getMechanicReviews(widget.workshop!.id);
+
+  late final Future<List<Map<String, dynamic>>> _prices = widget.workshop == null
+      ? Future.value(const [])
+      : db
+          .from('profiles')
+          .select('price_list')
+          .eq('id', widget.workshop!.id)
+          .maybeSingle()
+          .then((r) => [
+                for (final e in (r?['price_list'] as List?) ?? const [])
+                  Map<String, dynamic>.from(e as Map)
+              ]);
+
+  static String _ago(DateTime t) {
+    final d = DateTime.now().difference(t);
+    if (d.inDays >= 30) return '${d.inDays ~/ 30}mo ago';
+    if (d.inDays > 0) return '${d.inDays}d ago';
+    if (d.inHours > 0) return '${d.inHours}h ago';
+    return '${d.inMinutes}m ago';
+  }
 
   final List<String> _galleryImages = [
     'https://images.unsplash.com/photo-1617814076367-b759c7d7e738?q=80&w=600&auto=format&fit=crop',
@@ -572,6 +575,45 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        FutureBuilder<List<Map<String, dynamic>>>(
+          future: _prices,
+          builder: (context, snap) {
+            final prices = snap.data ?? const [];
+            if (prices.isEmpty) return const SizedBox.shrink();
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Prices',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: isDarkMode ? Colors.white : Colors.black87,
+                    )),
+                const SizedBox(height: 8),
+                for (final p in prices)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(children: [
+                      Expanded(
+                        child: Text('${p['service']}',
+                            style: TextStyle(
+                                fontSize: 13,
+                                color: isDarkMode
+                                    ? Colors.white
+                                    : const Color(0xFF444444))),
+                      ),
+                      Text('from Rs ${(p['price'] as num).round()}',
+                          style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: isDarkMode ? Colors.white : Colors.black87)),
+                    ]),
+                  ),
+                const SizedBox(height: 20),
+              ],
+            );
+          },
+        ),
         Text(
           'Regular Maintenance',
           style: TextStyle(
@@ -681,13 +723,39 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
 
   // 4. Workshop Reviews Content (Matching Mockup 1:1)
   Widget _buildReviewsContent(bool isDarkMode) {
+    return FutureBuilder<List<Review>>(
+      future: _reviews,
+      builder: (context, snap) {
+        if (snap.connectionState != ConnectionState.done) {
+          return const Padding(
+            padding: EdgeInsets.all(24),
+            child: Center(child: CircularProgressIndicator(color: AppColors.primary)),
+          );
+        }
+        final reviews = snap.data ?? const <Review>[];
+        if (reviews.isEmpty) {
+          return Padding(
+            padding: const EdgeInsets.all(24),
+            child: Center(
+              child: Text(snap.hasError ? 'Could not load reviews' : 'No reviews yet',
+                  style: TextStyle(color: isDarkMode ? Colors.white60 : Colors.black45)),
+            ),
+          );
+        }
+        return _reviewList(reviews, isDarkMode);
+      },
+    );
+  }
+
+  Widget _reviewList(List<Review> reviews, bool isDarkMode) {
     return ListView.separated(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      itemCount: _reviewsList.length,
+      itemCount: reviews.length,
       separatorBuilder: (_, __) => const SizedBox(height: 12),
       itemBuilder: (context, index) {
-        final r = _reviewsList[index];
+        final r = reviews[index];
+        final name = r.clientName.isNotEmpty ? r.clientName : 'Customer';
         return Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
@@ -716,7 +784,7 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
                         radius: 18,
                         backgroundColor: const Color(0xFF1E1E1E),
                         child: Text(
-                          r['name']![0],
+                          name[0].toUpperCase(),
                           style: const TextStyle(
                             color: Colors.white,
                             fontWeight: FontWeight.bold,
@@ -728,7 +796,7 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            r['name']!,
+                            name,
                             style: TextStyle(
                               fontWeight: FontWeight.bold,
                               fontSize: 14,
@@ -736,7 +804,7 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
                             ),
                           ),
                           Text(
-                            r['time']!,
+                            _ago(r.createdAt),
                             style: TextStyle(
                               fontSize: 11,
                               color: isDarkMode ? Colors.white54 : Colors.grey[500],
@@ -751,7 +819,7 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
                       const Icon(Icons.star, color: Colors.amber, size: 15),
                       const SizedBox(width: 3),
                       Text(
-                        r['rating']!,
+                        r.rating.toStringAsFixed(1),
                         style: TextStyle(
                           fontWeight: FontWeight.bold,
                           fontSize: 13,
@@ -764,7 +832,7 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
               ),
               const SizedBox(height: 10),
               Text(
-                r['comment']!,
+                r.comment.isNotEmpty ? r.comment : 'No comment',
                 style: TextStyle(
                   fontSize: 13,
                   color: isDarkMode ? Colors.white70 : const Color(0xFF555555),

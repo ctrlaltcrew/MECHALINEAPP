@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -28,6 +29,9 @@ class NotificationService {
   final _events = StreamController<Map<String, dynamic>>.broadcast();
   Stream<Map<String, dynamic>> get events => _events.stream;
 
+  /// Opens the screen for a tapped push (set in main.dart, which knows the screens).
+  void Function(Map<String, dynamic> data)? onOpen;
+
   bool _isInitialized = false;
   String? _token;
   StreamSubscription<String>? _tokenSub;
@@ -39,7 +43,12 @@ class NotificationService {
       android: AndroidInitializationSettings('@mipmap/ic_launcher'),
       iOS: DarwinInitializationSettings(),
     );
-    await _notifications.initialize(settings);
+    await _notifications.initialize(
+      settings,
+      onDidReceiveNotificationResponse: (r) {
+        if (r.payload != null) onOpen?.call(jsonDecode(r.payload!));
+      },
+    );
     await _notifications
         .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin>()
@@ -50,13 +59,26 @@ class NotificationService {
       final n = m.notification;
       if (n != null) {
         showNotification(
-            id: m.hashCode, title: n.title ?? 'MechaLine', body: n.body ?? '');
+            id: m.hashCode,
+            title: n.title ?? 'MechaLine',
+            body: n.body ?? '',
+            payload: jsonEncode(m.data));
       }
     });
-    // shortcut: tapping a push just opens the app; add screen routing from
-    // m.data (request_id / chat_id) via onMessageOpenedApp if users ask for it.
+    // Tapped while the app was in the background.
+    FirebaseMessaging.onMessageOpenedApp.listen((m) => onOpen?.call(m.data));
 
     _isInitialized = true;
+  }
+
+  /// Tapped while the app was closed: call once the home screen is shown.
+  Future<void> openInitialPush() async {
+    try {
+      final m = await FirebaseMessaging.instance.getInitialMessage();
+      if (m != null) onOpen?.call(m.data);
+    } catch (e) {
+      debugPrint('Initial push failed: $e');
+    }
   }
 
   /// After sign-in: ask for permission and save this phone's token for the user.
