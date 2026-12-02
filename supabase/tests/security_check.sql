@@ -37,7 +37,9 @@ insert into public.messages (chat_id, sender_id, message) values
   ('00000000-0000-0000-0000-00000000c4a7', '00000000-0000-0000-0000-0000000000a1', 'private hello');
 
 insert into storage.objects (bucket_id, name) values
-  ('mechaline', 'chat_images/00000000-0000-0000-0000-00000000c4a7/x.jpg');
+  ('mechaline', 'chat_images/00000000-0000-0000-0000-00000000c4a7/x.jpg'),
+  ('mechaline', 'cnic/00000000-0000-0000-0000-0000000000c3/front.jpg');
+update public.profiles set is_available = false where id = '00000000-0000-0000-0000-0000000000c3';
 
 -- ---------------------------------------------------------------- signed out
 set local role anon;
@@ -64,7 +66,7 @@ do $$ declare ok boolean := false; begin
   if not ok then raise exception 'FAIL: non-admin called set_mechanic_approval'; end if;
 
   ok := false;
-  begin update public.profiles set total_earnings = 999999 where id = auth.uid(); exception when others then ok := true; end;
+  begin update public.profile_private set total_earnings = 999999 where id = auth.uid(); exception when others then ok := true; end;
   if not ok then raise exception 'FAIL: user edited own earnings'; end if;
 
   if exists (select 1 from public.service_requests) then raise exception 'FAIL: pending mechanic sees jobs'; end if;
@@ -105,12 +107,34 @@ do $$ declare ok boolean := false; begin
   exception when others then ok := true; end;
   if not ok then raise exception 'FAIL: B wrote into A''s chat'; end if;
   if exists (select 1 from public.service_requests) then raise exception 'FAIL: B sees A''s requests'; end if;
-  if exists (select 1 from public.profile_private) then raise exception 'FAIL: B read private data'; end if;
+  if exists (select 1 from public.profile_private where id <> auth.uid()) then raise exception 'FAIL: B read private data'; end if;
+  if exists (select 1 from public.profiles where id = '00000000-0000-0000-0000-0000000000a1') then
+    raise exception 'FAIL: B read client A''s profile'; end if;
+  if exists (select 1 from public.profiles where id = '00000000-0000-0000-0000-0000000000c3') then
+    raise exception 'FAIL: B read a pending mechanic''s profile'; end if;
+  if not exists (select 1 from public.profiles where id = '00000000-0000-0000-0000-0000000000c1') then
+    raise exception 'FAIL: B cannot see an approved mechanic'; end if;
+  ok := false;
+  begin perform public.get_or_create_chat('00000000-0000-0000-0000-0000000000a1'); exception when others then ok := true; end;
+  if not ok then raise exception 'FAIL: B opened a chat with a stranger'; end if;
+  perform public.get_or_create_chat('00000000-0000-0000-0000-0000000000c1');
+  delete from public.chats;
+  if not exists (select 1 from public.chats) then raise exception 'FAIL: a member deleted a chat for both sides'; end if;
+  ok := false;
+  begin insert into public.service_requests (client_id, title, mechanic_id, status)
+        values (auth.uid(), 'x', '00000000-0000-0000-0000-0000000000c1', 'chat');
+  exception when others then ok := true; end;
+  if not ok then raise exception 'FAIL: client assigned a mechanic on insert'; end if;
 end $$;
 
 -- ---------------------------------------------------------------- M1 / M2: first come, first served
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000c1","role":"authenticated"}', true);
-do $$ begin
+do $$ declare ok boolean := false; begin
+  begin insert into public.service_requests (client_id, title, latitude, longitude)
+        values (auth.uid(), 'my own job', 31.52, 74.36); exception when others then ok := true; end;
+  if not ok then raise exception 'FAIL: mechanic created a request for themselves'; end if;
+  if not exists (select 1 from public.profiles where id = '00000000-0000-0000-0000-0000000000a1') then
+    raise exception 'FAIL: mechanic cannot see the client of an open job'; end if;
   if (select count(*) from public.nearby_requests()) <> 1 then
     raise exception 'FAIL: M1 should see exactly the 1 open nearby job'; end if;
   if exists (select 1 from public.service_requests where id = '00000000-0000-0000-0000-00000000f002') then
@@ -143,6 +167,12 @@ do $$ declare ok boolean := false; begin
   update public.fares set amount = 800 where service_request_id = '00000000-0000-0000-0000-00000000f001';
   if (select mechanic_confirmed from public.fares) then
     raise exception 'FAIL: changing the amount kept the mechanic''s confirmation'; end if;
+  if not (select client_confirmed from public.fares) then
+    raise exception 'FAIL: a counter-offer did not confirm for the side that made it'; end if;
+
+  begin update public.fares set amount = 1000001; exception when others then ok := true; end;
+  if not ok then raise exception 'FAIL: fare above the maximum'; end if;
+  ok := false;
 
   begin update public.fares set mechanic_confirmed = true; exception when others then ok := true; end;
   if not ok then raise exception 'FAIL: client confirmed for the mechanic'; end if;
@@ -168,6 +198,16 @@ do $$ declare ok boolean := false; begin
   if not ok then raise exception 'FAIL: reviewed a job that is not completed'; end if;
 end $$;
 
+-- ---------------------------------------------------------------- no cancelling once the mechanic is there
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000c1","role":"authenticated"}', true);
+update public.service_requests set status = 'arrived' where id = '00000000-0000-0000-0000-00000000f001';
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a1","role":"authenticated"}', true);
+do $$ declare ok boolean := false; begin
+  begin update public.service_requests set status = 'cancelled' where id = '00000000-0000-0000-0000-00000000f001';
+  exception when others then ok := true; end;
+  if not ok then raise exception 'FAIL: client cancelled after the mechanic arrived'; end if;
+end $$;
+
 -- ---------------------------------------------------------------- M1 completes
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000c1","role":"authenticated"}', true);
 do $$ declare ok boolean := false; begin
@@ -176,7 +216,7 @@ do $$ declare ok boolean := false; begin
   exception when others then ok := true; end;
   if not ok then raise exception 'FAIL: mechanic completed without complete_request'; end if;
   perform public.complete_request('00000000-0000-0000-0000-00000000f001', 1500);
-  if (select total_earnings from public.profiles where id = auth.uid()) <> 1500 then
+  if (select total_earnings from public.profile_private where id = auth.uid()) <> 1500 then
     raise exception 'FAIL: earnings not updated'; end if;
 end $$;
 
@@ -184,7 +224,7 @@ end $$;
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a1","role":"authenticated"}', true);
 do $$ declare ok boolean := false; begin
   if (select count(*) from public.payments) <> 1 then raise exception 'FAIL: client cannot see own payment'; end if;
-  if (select total_spent from public.profiles where id = auth.uid()) <> 1500 then raise exception 'FAIL: total_spent not updated'; end if;
+  if (select total_spent from public.profile_private where id = auth.uid()) <> 1500 then raise exception 'FAIL: total_spent not updated'; end if;
   insert into public.reviews (service_request_id, client_id, mechanic_id, rating, comment)
   values ('00000000-0000-0000-0000-00000000f001', auth.uid(), '00000000-0000-0000-0000-0000000000c1', 4, 'good');
   if (select rating from public.profiles where id = '00000000-0000-0000-0000-0000000000c1') <> 4 then
@@ -208,6 +248,9 @@ select public.set_mechanic_approval('00000000-0000-0000-0000-0000000000c3', 'app
 do $$ begin
   if (select approval_status from public.profiles where id = '00000000-0000-0000-0000-0000000000c3') <> 'approved' then
     raise exception 'FAIL: admin could not approve'; end if;
+  if not (select is_available from public.profiles where id = '00000000-0000-0000-0000-0000000000c3') then
+    raise exception 'FAIL: approval did not make the mechanic available'; end if;
+  if not exists (select 1 from storage.objects where name like 'cnic/%') then raise exception 'FAIL: admin cannot see CNIC photos'; end if;
 end $$;
 
 reset role;
