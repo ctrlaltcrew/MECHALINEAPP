@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:mechaline/providers/auth_provider.dart';
 
-/// Email first, then the 6-digit code from the email. A correct code signs in
+/// Email first, then the code from the email. A correct code signs in
 /// for recovery and main.dart asks for the new password.
 void showResetPassword(BuildContext context, String address) {
   final email = TextEditingController(text: address);
@@ -51,7 +51,7 @@ void showResetPassword(BuildContext context, String address) {
               children: [
                 Text(
                   sent
-                      ? 'We emailed ${email.text.trim()}. Type the 6-digit code from the '
+                      ? 'We emailed ${email.text.trim()}. Type the code from the '
                           'email here.'
                       : 'Enter your email address and we\'ll send you a code to reset '
                           'your password.',

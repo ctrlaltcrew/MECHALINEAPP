@@ -44,6 +44,7 @@ class AuthProvider extends ChangeNotifier {
     _authSub = db.auth.onAuthStateChange.listen((s) {
       if (s.session != null &&
           (s.event == AuthChangeEvent.signedIn ||
+              s.event == AuthChangeEvent.passwordRecovery ||
               s.event == AuthChangeEvent.initialSession)) {
         NotificationService().registerDevice();
       }
@@ -242,7 +243,7 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// RESET PASSWORD: emails a 6-digit code (works wherever the email is read).
+  /// RESET PASSWORD: emails a code (works wherever the email is read).
   Future<bool> resetPassword(String email) async {
     try {
       _start();
@@ -258,7 +259,7 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  /// Signs in with the 6-digit code from the reset email. The app then asks for
+  /// Signs in with the code from the reset email. The app then asks for
   /// the new password (see main.dart), as it does after opening the link.
   Future<bool> verifyResetCode(String email, String code) async {
     try {

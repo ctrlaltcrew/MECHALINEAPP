@@ -26,9 +26,9 @@ Every case gets a result. We run all of them first, writing down every failure, 
 |---|---|---|---|---|---|
 | 1 Install & launch | 6 | 5 | 0 | 0 | 1 |
 | 2 Sign-up & sign-in | 22 | 13 | 0 | 9 | 0 |
-| 3 Password reset | 8 | 4 | 2 | 2 | 0 |
+| 3 Password reset | 8 | 6 | 0 | 2 | 0 |
 | 4 Mechanic onboarding & approval | 14 | 5 | 4 | 5 | 0 |
-| 5 Profiles & settings | 22 | 21 | 1 | 0 | 0 |
+| 5 Profiles & settings | 22 | 22 | 0 | 0 | 0 |
 | 6 Location & matching | 12 | 12 | 0 | 0 | 0 |
 | 7 Explore & workshop page | 16 | 16 | 0 | 0 | 0 |
 | 8 Creating a request | 16 | 14 | 0 | 1 | 1 |
@@ -45,9 +45,9 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | 19 UI & visual quality | 20 | 16 | 4 | 0 | 0 |
 | 20 Input validation & edge cases | 14 | 12 | 0 | 2 | 0 |
 | 21 Performance | 7 | 5 | 1 | 1 | 0 |
-| **Total** | **308** | 266 | 12 | 25 | 5 |
+| **Total** | **308** | 269 | 9 | 25 | 5 |
 
-First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The 12 cases still marked FAIL wait for a re-test, most of them needing a sign-in, an admin or the reset email; their bugs say what is missing.
+First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The 9 cases still marked FAIL wait for a re-test, some of them needing a new mechanic sign-up; their bugs say what is missing.
 
 ---
 
@@ -90,10 +90,10 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 ## 3. Password reset
 | ID | Test | Steps | Expected | Where | Result | Notes |
 |---|---|---|---|---|---|---|
-| 3.01 | Request reset from login | Login → Forgot password → email | "Send Reset Link" succeeds with a message | EMU | FAIL | Tested by owner; Re-run: the request is sent but the app shows no message (unhandled exception in the log). BUG-70 |
+| 3.01 | Request reset from login | Login → Forgot password → email | "Send Reset Link" succeeds with a message | EMU | PASS | Failed on the first run. Re-test: the owner got the code and the dialog asked for it (BUG-70) |
 | 3.02 | Email arrives | Check the inbox | Email from `noreply@mechaline.pk`, with logo and button, not in spam | DEV | PASS | Owner: email arrived and looks right |
-| 3.03 | Link opens the app | Tap the button on the phone | App opens with a "Set a new password" dialog | DEV | FAIL | BUG-04: opened on a laptop -> blank page; same-phone path not yet tested |
-| 3.04 | Set new password | Enter a new password | Success; login with the new password works and the old one fails | DEV | BLOCKED | Needs owner to type a password or pick an account |
+| 3.03 | Link opens the app | Tap the button on the phone | App opens with a "Set a new password" dialog | DEV | PASS | The email now has a code instead of a button (BUG-04). Owner typed it in the app, set a new password and landed on the dashboard |
+| 3.04 | Set new password | Enter a new password | Success; login with the new password works and the old one fails | DEV | BLOCKED | New password saved by the owner; signing in with the new one, and the old one failing, not tried yet |
 | 3.05 | Link used twice | Tap the same link again | Clear error, not a broken screen | DEV | BLOCKED | Needs owner to type a password or pick an account |
 | 3.06 | Reset from profile | Profile → Passwords & Security → Reset | "Password reset email sent to …" | EMU | PASS | 'Password reset email sent to <client email>'; recovery_sent_at updated |
 | 3.07 | Reset for unknown email | Enter an email with no account | No crash; doesn't reveal whether the account exists | EMU | PASS | No crash and nothing revealed, but only because no message is ever shown (BUG-70) |
@@ -140,7 +140,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 5.18 | Price list limit | Add 30 rows | "Add service" disappears at 30 | EMU | PASS | Add service gone after 30 rows (1 + 29 taps) |
 | 5.19 | Available/Offline toggle | Mechanic goes Offline | Stops getting jobs and pushes; Explore shows offline | EMU | PASS | Jobs stop at once; client sees 'offline' within the 2-minute heartbeat. Push part not tried |
 | 5.20 | Theme toggle (mechanic) | Toggle the theme | Whole app switches | EMU | PASS | Theme switch works in both directions |
-| 5.21 | Change password (mechanic) | Profile → Change Password | Reset email sent | EMU | FAIL | BUG-17 |
+| 5.21 | Change password (mechanic) | Profile → Change Password | Reset email sent | EMU | PASS | Failed on the first run. Change Password now opens the code dialog with the email filled in (BUG-17); the code itself was tested from the sign-in screen |
 | 5.22 | Other user's profile | Client opens a mechanic's full profile | Public info only; no CNIC, license or DOB | EMU | PASS | BUG-39. CNIC/licence/DOB are protected · failed on the first run, passed on the re-test |
 
 ## 6. Location & matching
@@ -460,7 +460,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | BUG-01 | 1.05 | Major | Cold start takes 11.4-12.4 s to the first screen (`am start -W`, 3 runs) | Under 5 s | Not reproduced later (1.7-1.9 s to first frame) |
 | BUG-02 | 19.18 | Cosmetic | Welcome screen text: "Mechaline Platfrom" | "Platform" | Fixed, re-tested 2 Dec 2026 |
 | BUG-03 | 19.17 | Minor | Welcome illustration shows made-up workshops and "3 verified workshops within 2 km" | Generic art, or real numbers | Fixed, re-tested 2 Dec 2026 |
-| BUG-04 | 3.03 | Major | Reset link opened on a laptop or another phone shows a blank page (custom-scheme redirect + PKCE needs the same phone) | Reset works wherever the email is read: send a 6-digit code to type in the app | Fixed in code (the email's code is typed in the app). Needs `{{ .Token }}` in the Supabase reset email template |
+| BUG-04 | 3.03 | Major | Reset link opened on a laptop or another phone shows a blank page (custom-scheme redirect + PKCE needs the same phone) | Reset works wherever the email is read: send a 6-digit code to type in the app | Fixed, re-tested 2 Dec 2026 |
 | BUG-05 | 5.07 | Minor | Profile menu items open the wrong things: Languages opens 'Update Location & Address', About Us opens Help & Support, Settings only flips the theme | Each item opens what its label says | Fixed, re-tested 2 Dec 2026 |
 | BUG-06 | 5.02 | Minor | Saving an empty name shows 'Profile updated successfully!' but keeps the old name; vehicle fields exist in code but no screen lets the client edit them | Error 'Name can't be empty'; vehicle fields editable or removed | Fixed, re-tested 2 Dec 2026 |
 | BUG-07 | 5.04 | Minor | 'Use Current Location' closes the dialog without saving; the address only saves if the user reopens the dialog (Languages) and taps Save | Fills the field and stays open, or saves straight away | Fixed, re-tested 2 Dec 2026 |
@@ -473,7 +473,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | BUG-14 | 5.07 | Minor | About Us (Help & Support): email and phone are not tappable, FAQs don't open, email looks misspelt 'mechalineofficalal@gmail.com', hours say 'EST' | Tappable mailto/tel links, working FAQs, correct email, PKT hours | Fixed, re-tested 2 Dec 2026 |
 | BUG-15 | 5.08 | Minor | 'My Bookings' in the profile opens Payment History, not the client's requests | List of the client's requests with status | Fixed, re-tested 2 Dec 2026 |
 | BUG-16 | 5.14 | Major | Shop location dialog accepts any input: 'abc' is ignored silently, latitude 200 is saved as 90 (North Pole); both show 'Profile updated successfully!' | Error for non-numbers and lat outside -90..90 / lng outside -180..180; nothing saved | Fixed, re-tested 2 Dec 2026 |
-| BUG-17 | 5.21 | Minor | Mechanic profile has no Change Password item; the dialog exists in code (_showChangePasswordDialog) but nothing opens it | A 'Change Password' item that sends the reset email | Fixed in code, not re-tested |
+| BUG-17 | 5.21 | Minor | Mechanic profile has no Change Password item; the dialog exists in code (_showChangePasswordDialog) but nothing opens it | A 'Change Password' item that sends the reset email | Fixed, re-tested 2 Dec 2026 |
 | BUG-18 | 19.16 | Cosmetic | Mechanic Profile screen has two headers: the 'Profile' app bar and a second bar with only a back arrow | One header | Fixed, re-tested 2 Dec 2026 |
 | BUG-19 | 7.03 | Major | Mechanic cards (Explore, Booking, Home) show rating 4.7 and '20 min' when the mechanic has no reviews (real rating 0.00); no distance on the Explore card | Show 'New' or no stars when unrated; real distance/ETA | Fixed, re-tested 2 Dec 2026 |
 | BUG-20 | 7.05 | Major | Workshop page header shows '4.7' (mechanic is unrated), '1 km away' (real 5.5 km / 7.4 km road), and fixed hours '9:00 AM - 8:00PM (Mon-Fri)'; the mechanic's bio saved in 5.10 isn't shown anywhere | Real rating, real distance, no made-up hours; About tab shows the bio | Fixed, re-tested 2 Dec 2026 |
@@ -531,7 +531,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | BUG-72 | 2.09 | Major | 'Terms and Conditions' on sign-up is red like a link but does nothing, and the app holds no terms text on this screen, so users agree to something they can't read | Opens the terms; add the privacy policy too (Google Play requires one) | Fixed, re-tested 2 Dec 2026 |
 | BUG-73 | 2.04 | Minor | Mechanic sign-up with empty fields: the errors appear far above the Sign Up button and the form doesn't scroll to them, so pressing the button seems to do nothing | Scroll to the first error | Fixed, re-tested 2 Dec 2026 |
 | BUG-74 | 2.01 | Cosmetic | Wording and layout on the signed-out screens: 'Do you have an account?' above Register (should be Don't), 'Enter Your Gmail' hint, skill chips jump sideways when one is picked, Google logo always shows the fallback letter (SVG loaded with Image.network) | Correct text; stable layout; bundled logo | Fixed, re-tested 2 Dec 2026 |
-| BUG-75 | 3.06 | Cosmetic | Passwords & Security says 'Your account is secured via Firebase Authentication', which is no longer true | Neutral wording with no vendor name | Fixed in code, not re-tested |
+| BUG-75 | 3.06 | Cosmetic | Passwords & Security says 'Your account is secured via Firebase Authentication', which is no longer true | Neutral wording with no vendor name | Fixed, re-tested 2 Dec 2026 |
 | BUG-76 | 16.04 | Minor | The 'Select Service Request' list on Home jumps back to the top about 2 s after scrolling (2 of 2 tries), so older requests are hard to tap | Keeps its scroll position | Fixed in code, not re-tested |
 | BUG-77 | 21.01 | Minor | Client cold start: dashboard at about 5.7 s, map and real mechanic count at about 10-11 s. Until then it shows the made-up '8 mechanics found near you' (release build, emulator) | Data within 3 s; a spinner instead of a fake number | Made-up count removed; start time not measured again |
 | BUG-78 | 19.07 | Cosmetic | Searching chats for a name with no match shows a blank white area | 'No chats found' message | Fixed, re-tested 2 Dec 2026 |
@@ -540,3 +540,4 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | BUG-81 | 15.12 | Minor | A message also makes a notification when its chat is already open on screen | No notification for the open chat | Fixed, re-tested 2 Dec 2026 |
 | BUG-82 | 15.03 | Cosmetic | The status bar icon of notifications is a plain grey square | White logo | Fixed, re-tested 2 Dec 2026 |
 | BUG-83 | 15.19 | Minor | Notifications already in the tray stay there after signing out, so the next person on the phone can read them | Cleared on sign-out | Fixed in code, not re-tested |
+| BUG-84 | 3.04 | Major | After a password reset the phone isn't registered for notifications until the app is restarted: Supabase reports 'passwordRecovery', not 'signedIn' | Registered straight away | Fixed in code, not re-tested (needs another reset) |
