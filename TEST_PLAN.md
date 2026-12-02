@@ -25,7 +25,7 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | Section | Total | Pass | Fail | Blocked | Skip |
 |---|---|---|---|---|---|
 | 1 Install & launch | 6 | 5 | 0 | 0 | 1 |
-| 2 Sign-up & sign-in | 22 | 12 | 0 | 10 | 0 |
+| 2 Sign-up & sign-in | 22 | 13 | 0 | 9 | 0 |
 | 3 Password reset | 8 | 4 | 2 | 2 | 0 |
 | 4 Mechanic onboarding & approval | 14 | 5 | 4 | 5 | 0 |
 | 5 Profiles & settings | 22 | 21 | 1 | 0 | 0 |
@@ -38,16 +38,16 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | 12 Completion, payment & review | 13 | 13 | 0 | 0 | 0 |
 | 13 Cancellation | 9 | 9 | 0 | 0 | 0 |
 | 14 Chat | 20 | 18 | 0 | 2 | 0 |
-| 15 Push notifications | 22 | 20 | 0 | 2 | 0 |
+| 15 Push notifications | 22 | 21 | 0 | 1 | 0 |
 | 16 History, earnings & bookings | 11 | 9 | 0 | 1 | 1 |
 | 17 Security & data rules | 18 | 18 | 0 | 0 | 0 |
 | 18 Network, lifecycle & permissions | 16 | 13 | 0 | 1 | 2 |
-| 19 UI & visual quality | 20 | 13 | 7 | 0 | 0 |
+| 19 UI & visual quality | 20 | 16 | 4 | 0 | 0 |
 | 20 Input validation & edge cases | 14 | 12 | 0 | 2 | 0 |
 | 21 Performance | 7 | 5 | 1 | 1 | 0 |
-| **Total** | **308** | 261 | 15 | 27 | 5 |
+| **Total** | **308** | 266 | 12 | 25 | 5 |
 
-First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The 15 cases still marked FAIL wait for a re-test, most of them needing a sign-in, an admin or the reset email; their bugs say what is missing.
+First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The 12 cases still marked FAIL wait for a re-test, most of them needing a sign-in, an admin or the reset email; their bugs say what is missing.
 
 ---
 
@@ -84,7 +84,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 2.18 | Google sign-in cancelled | Back out of the chooser | Returns to login; no error or spinner left behind | EMU | PASS | Emulator profile with no Google account: Back from Google's sign-in page returns to Sign in, no error or spinner |
 | 2.19 | Imported Google user | Sign in with a Google user from the Firebase import | Links to the imported profile and keeps the history | DEV | BLOCKED | Needs owner to type a password or pick an account |
 | 2.20 | Missing phone prompt | Account with no phone opens the dashboard | "Phone Number Required" dialog; saving works | EMU | PASS | Dialog shows for an account with no phone; empty is refused; saving works. Back skips it (BUG-79) |
-| 2.21 | Logout | Profile → Logout → confirm | Back to onboarding or login; reopening the app stays signed out | EMU | BLOCKED | Needs owner to type a password or pick an account |
+| 2.21 | Logout | Profile → Logout → confirm | Back to onboarding or login; reopening the app stays signed out | EMU | PASS | Owner logged out; the app stays signed out after a restart |
 | 2.22 | Session survives restart | Sign in, kill the app, reopen after 1 h | Still signed in | EMU | PASS | Still signed in on both phones after the Mac shut down and the emulators cold-booted |
 
 ## 3. Password reset
@@ -328,7 +328,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 15.16 | Tap push: job (mechanic) | Tap a fare or cancel push | Opens the active job screen with a title bar | EMU | PASS | Fare and cancel: active job screen with a title bar. Tapping a group of several collapsed notifications only opens the app (Android behaviour) |
 | 15.17 | Tap push when app killed | Kill the app, tap a push | App opens, goes past splash to the right screen | EMU | PASS | Failed first: Back led to the splash for good (BUG-80). Passed after the fix |
 | 15.18 | Notifications off | User turned notifications off | No visible pushes; silent job_taken still works | EMU | PASS | Message and new job: sent 0; the silent job_taken after a cancel: sent 1 |
-| 15.19 | Logout stops pushes | Log out of M1, create a job | Phone gets nothing; token row gone | EMU | BLOCKED | Needs the owner to sign out and in on a phone |
+| 15.19 | Logout stops pushes | Log out of M1, create a job | Phone gets nothing; token row gone | EMU | PASS | Owner logged out: token row gone, a message and a new job both sent 0. Older notifications stayed in the tray (BUG-83) |
 | 15.20 | Account switch on one phone | Log out of C1, log in as M1 on the same phone | Pushes go to M1, not C1 | EMU | BLOCKED | Needs the owner to sign out and in on a phone |
 | 15.21 | No duplicate notifications | Any event with the app open | Exactly one notification | EMU | PASS | One notification per event with the app open |
 | 15.22 | Function errors | Edge Function logs after the run | No 403, 500 or FCM errors | DASH | PASS | From the database log of function calls, not the dashboard: 27 of 27 returned 200 after the key was set |
@@ -400,8 +400,8 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 19.05 | Keyboard covering fields | Every form with the keyboard open | Field and button stay visible or scrollable | EMU | PASS | Sign-up, sign-in, request, chat, fare and profile forms stay usable. The shop-location dialog clips on a small phone (BUG-55) |
 | 19.06 | Loading states | Slow network on each list | Spinner or skeleton, not a blank screen | EMU | FAIL | BUG-13 |
 | 19.07 | Empty states | Each list when empty | Friendly message and icon | EMU | PASS | Mechanic Active Job and job list have friendly messages; a chat search with no match shows a blank area; BUG-78 · failed on the first run, passed on the re-test |
-| 19.08 | Error messages | Force errors | Human-readable, not raw exceptions | EMU | FAIL | Note any raw "Exception:" text; BUG-37, BUG-44, BUG-52: raw exceptions. BUG-70: no message at all |
-| 19.09 | Snackbars | All actions | Short, correct, not stacked | EMU | FAIL | BUG-09, BUG-70. Not stacked; one at a time |
+| 19.08 | Error messages | Force errors | Human-readable, not raw exceptions | EMU | PASS | Failed on the first run, passed on the re-test (BUG-37, BUG-44, BUG-52, BUG-70) |
+| 19.09 | Snackbars | All actions | Short, correct, not stacked | EMU | PASS | Failed on the first run, passed on the re-test (BUG-09, BUG-70) |
 | 19.10 | Images | Profile, request and chat images | Load; placeholder on failure; not stretched | EMU | PASS | BUG-47. Request and chat images load and keep their shape · failed on the first run, passed on the re-test |
 | 19.11 | Currency format | Every amount | "Rs 2,500" style, consistent, no decimals noise | EMU | PASS | Mixed formats: 'Rs 2200.00' (spending), 'Rs 2200' (elsewhere), no thousands separator anywhere · failed on the first run, passed on the re-test |
 | 19.12 | Dates & times | Every date | Local time, sensible format | EMU | PASS | BUG-58 · failed on the first run, passed on the re-test |
@@ -410,7 +410,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 19.15 | Touch targets | Small icons and buttons | Easy to tap (≈48 dp) | EMU | FAIL | BUG-56 |
 | 19.16 | Branding | Logo, colours, names | Consistent MechaLine branding | EMU | PASS | BUG-18; About dialog uses a generic wrench icon, not the MechaLine logo · failed on the first run, passed on the re-test |
 | 19.17 | Placeholder content | Gallery, About, support info | List what is still placeholder for production | EMU | FAIL | Removed before production; BUG-03: welcome illustration shows fake workshops (Auto Spot 4.9, Mech Pro 4.8, '3 verified workshops within 2 km'); BUG-12 |
-| 19.18 | Typos & copy | Read all text | No typos or wrong names ("Auto Spot" etc.) | EMU | FAIL | BUG-02: welcome screen says 'Platfrom' |
+| 19.18 | Typos & copy | Read all text | No typos or wrong names ("Auto Spot" etc.) | EMU | PASS | Failed on the first run, passed on the re-test (BUG-02) |
 | 19.19 | Status bar & notch | Every screen | Content not under the status bar or notch | EMU | PASS | BUG-54, BUG-59 · failed on the first run, passed on the re-test |
 | 19.20 | Animations | Navigation and dialogs | Smooth; no jank on the main lists | EMU | PASS | Chat list scroll: 312 frames, 0 dropped (SurfaceFlinger) |
 
@@ -458,8 +458,8 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | Bug | Test ID | Severity (Blocker / Major / Minor / Cosmetic) | What happens | Expected | Status |
 |---|---|---|---|---|---|
 | BUG-01 | 1.05 | Major | Cold start takes 11.4-12.4 s to the first screen (`am start -W`, 3 runs) | Under 5 s | Not reproduced later (1.7-1.9 s to first frame) |
-| BUG-02 | 19.18 | Cosmetic | Welcome screen text: "Mechaline Platfrom" | "Platform" | Fixed in code, not re-tested |
-| BUG-03 | 19.17 | Minor | Welcome illustration shows made-up workshops and "3 verified workshops within 2 km" | Generic art, or real numbers | Fixed in code, not re-tested |
+| BUG-02 | 19.18 | Cosmetic | Welcome screen text: "Mechaline Platfrom" | "Platform" | Fixed, re-tested 2 Dec 2026 |
+| BUG-03 | 19.17 | Minor | Welcome illustration shows made-up workshops and "3 verified workshops within 2 km" | Generic art, or real numbers | Fixed, re-tested 2 Dec 2026 |
 | BUG-04 | 3.03 | Major | Reset link opened on a laptop or another phone shows a blank page (custom-scheme redirect + PKCE needs the same phone) | Reset works wherever the email is read: send a 6-digit code to type in the app | Fixed in code (the email's code is typed in the app). Needs `{{ .Token }}` in the Supabase reset email template |
 | BUG-05 | 5.07 | Minor | Profile menu items open the wrong things: Languages opens 'Update Location & Address', About Us opens Help & Support, Settings only flips the theme | Each item opens what its label says | Fixed, re-tested 2 Dec 2026 |
 | BUG-06 | 5.02 | Minor | Saving an empty name shows 'Profile updated successfully!' but keeps the old name; vehicle fields exist in code but no screen lets the client edit them | Error 'Name can't be empty'; vehicle fields editable or removed | Fixed, re-tested 2 Dec 2026 |
@@ -526,11 +526,11 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | BUG-67 | 18.15 | Major | Opening Chats deletes every chat idle for over a day unless its latest job is open, for both people. After a finished job the client and mechanic lose the whole conversation, photos included, the next day. The import also stamps old chats with the import time (July chat shows 'Nov 23'), so imported finished chats would go the day after cutover | Keep chats, or keep them for months; don't let one side's app delete them for both | Fixed on the server |
 | BUG-68 | 2.03 | Major | Mechanic sign-up demands CNIC front and back photos, then throws them away: register_screen.dart never uploads or saves them, so the admin has nothing to check the CNIC number against | Photos uploaded to a private bucket and shown to the admin | Fixed (server and app); not re-tested, needs a new sign-up |
 | BUG-69 | 4.01 | Minor | The KYC screens can't be reached: nothing opens kyc_onboarding_screen.dart, and it has no Shop Location step. A mechanic who signs up with Google never enters shop, skills, CNIC photos or location | Send Google mechanics through KYC, or delete the screen and collect the fields at sign-up | Fixed in code, not re-tested |
-| BUG-70 | 3.01 | Major | Forgot password on the Sign in screen shows no message at all, success or failure. login_screen.dart:576 uses the closed dialog's context and throws 'Null check operator used on a null value' (2 of 2 logged runs) | 'Password reset email sent' or the error is shown | Fixed in code, not re-tested |
+| BUG-70 | 3.01 | Major | Forgot password on the Sign in screen shows no message at all, success or failure. login_screen.dart:576 uses the closed dialog's context and throws 'Null check operator used on a null value' (2 of 2 logged runs) | 'Password reset email sent' or the error is shown | Fixed, re-tested 2 Dec 2026 |
 | BUG-71 | 2.02 | Minor | Sign-up saves the password as typed but sign-in trims it, so a password that starts or ends with a space can never sign in (from the code) | Same handling on both screens; don't trim passwords | Fixed in code, not re-tested |
-| BUG-72 | 2.09 | Major | 'Terms and Conditions' on sign-up is red like a link but does nothing, and the app holds no terms text on this screen, so users agree to something they can't read | Opens the terms; add the privacy policy too (Google Play requires one) | Fixed in code, not re-tested |
-| BUG-73 | 2.04 | Minor | Mechanic sign-up with empty fields: the errors appear far above the Sign Up button and the form doesn't scroll to them, so pressing the button seems to do nothing | Scroll to the first error | Fixed in code, not re-tested |
-| BUG-74 | 2.01 | Cosmetic | Wording and layout on the signed-out screens: 'Do you have an account?' above Register (should be Don't), 'Enter Your Gmail' hint, skill chips jump sideways when one is picked, Google logo always shows the fallback letter (SVG loaded with Image.network) | Correct text; stable layout; bundled logo | Fixed in code, not re-tested |
+| BUG-72 | 2.09 | Major | 'Terms and Conditions' on sign-up is red like a link but does nothing, and the app holds no terms text on this screen, so users agree to something they can't read | Opens the terms; add the privacy policy too (Google Play requires one) | Fixed, re-tested 2 Dec 2026 |
+| BUG-73 | 2.04 | Minor | Mechanic sign-up with empty fields: the errors appear far above the Sign Up button and the form doesn't scroll to them, so pressing the button seems to do nothing | Scroll to the first error | Fixed, re-tested 2 Dec 2026 |
+| BUG-74 | 2.01 | Cosmetic | Wording and layout on the signed-out screens: 'Do you have an account?' above Register (should be Don't), 'Enter Your Gmail' hint, skill chips jump sideways when one is picked, Google logo always shows the fallback letter (SVG loaded with Image.network) | Correct text; stable layout; bundled logo | Fixed, re-tested 2 Dec 2026 |
 | BUG-75 | 3.06 | Cosmetic | Passwords & Security says 'Your account is secured via Firebase Authentication', which is no longer true | Neutral wording with no vendor name | Fixed in code, not re-tested |
 | BUG-76 | 16.04 | Minor | The 'Select Service Request' list on Home jumps back to the top about 2 s after scrolling (2 of 2 tries), so older requests are hard to tap | Keeps its scroll position | Fixed in code, not re-tested |
 | BUG-77 | 21.01 | Minor | Client cold start: dashboard at about 5.7 s, map and real mechanic count at about 10-11 s. Until then it shows the made-up '8 mechanics found near you' (release build, emulator) | Data within 3 s; a spinner instead of a fake number | Made-up count removed; start time not measured again |
@@ -539,3 +539,4 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | BUG-80 | 15.17 | Major | Tapping a notification while the app is closed opens the chat on top of the splash; Back then shows the splash logo for good and the app must be restarted | Back goes to the dashboard | Fixed, re-tested 2 Dec 2026 |
 | BUG-81 | 15.12 | Minor | A message also makes a notification when its chat is already open on screen | No notification for the open chat | Fixed, re-tested 2 Dec 2026 |
 | BUG-82 | 15.03 | Cosmetic | The status bar icon of notifications is a plain grey square | White logo | Fixed, re-tested 2 Dec 2026 |
+| BUG-83 | 15.19 | Minor | Notifications already in the tray stay there after signing out, so the next person on the phone can read them | Cleared on sign-out | Fixed in code, not re-tested |

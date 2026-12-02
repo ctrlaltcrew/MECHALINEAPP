@@ -132,6 +132,9 @@ class NotificationService {
 
   /// Before sign-out (needs the session): stop pushes to this phone.
   Future<void> unregisterDevice() async {
+    // The next person on this phone must not read this user's notifications.
+    _notifications.cancelAll().catchError(
+        (Object e) => debugPrint('Clearing notifications failed: $e'));
     await _tokenSub?.cancel();
     _tokenSub = null;
     final t = _token ?? await FirebaseMessaging.instance.getToken();

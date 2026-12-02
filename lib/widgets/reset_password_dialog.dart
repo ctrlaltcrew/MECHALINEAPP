@@ -52,7 +52,7 @@ void showResetPassword(BuildContext context, String address) {
                 Text(
                   sent
                       ? 'We emailed ${email.text.trim()}. Type the 6-digit code from the '
-                          'email here, or open its link on this phone.'
+                          'email here.'
                       : 'Enter your email address and we\'ll send you a code to reset '
                           'your password.',
                   style: const TextStyle(fontSize: 14),

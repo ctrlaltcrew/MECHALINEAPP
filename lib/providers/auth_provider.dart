@@ -242,8 +242,7 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// RESET PASSWORD: emails a 6-digit code (works wherever the email is read)
-  /// and a link that opens the app.
+  /// RESET PASSWORD: emails a 6-digit code (works wherever the email is read).
   Future<bool> resetPassword(String email) async {
     try {
       _start();
