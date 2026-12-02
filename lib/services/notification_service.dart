@@ -139,8 +139,10 @@ class NotificationService {
     _tokenSub = null;
     final t = _token ?? await FirebaseMessaging.instance.getToken();
     _token = null;
-    if (t == null || currentUid == null) return;
+    if (t == null) return;
     try {
+      // Without a session the server can't be told: make the token useless.
+      if (currentUid == null) return await FirebaseMessaging.instance.deleteToken();
       await db.rpc('unregister_device_token', params: {'p_token': t});
     } catch (e) {
       debugPrint('Push unregister failed: $e');

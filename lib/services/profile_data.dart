@@ -70,7 +70,12 @@ Future<void> saveProfileUpdates(String id, Map<String, dynamic> updates) async {
 
 Future<Map<String, dynamic>?> fetchProfile(String id, {bool withPrivate = false}) async {
   final r = await db.from('profiles').select().eq('id', id).maybeSingle();
-  if (r == null) return null;
+  if (r == null) {
+    // Own profile gone: the account may be deleted. A refresh asks the server,
+    // and ends the session if it is.
+    if (id == currentUid) db.auth.refreshSession().ignore();
+    return null;
+  }
   Map<String, dynamic>? priv;
   if (withPrivate) {
     priv = await db.from('profile_private').select().eq('id', id).maybeSingle();

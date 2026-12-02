@@ -48,6 +48,10 @@ class AuthProvider extends ChangeNotifier {
               s.event == AuthChangeEvent.initialSession)) {
         NotificationService().registerDevice();
       }
+      if (sessionEnded(s)) {
+        _userProfile = null;
+        NotificationService().unregisterDevice();
+      }
       notifyListeners(); // auto-login / auto-logout
     });
   }

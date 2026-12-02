@@ -10,6 +10,11 @@ const storageBucket = 'mechaline';
 SupabaseClient get db => Supabase.instance.client;
 String? get currentUid => db.auth.currentUser?.id;
 
+/// Signed out by the server (account deleted, session expired), not by the user.
+bool sessionEnded(AuthState s) =>
+    s.event == AuthChangeEvent.signedOut &&
+    s.signOutReason != SignOutReason.userInitiated;
+
 String requireUid() {
   final id = currentUid;
   if (id == null) throw Exception('Not authenticated');

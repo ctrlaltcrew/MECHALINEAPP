@@ -7,8 +7,17 @@ import 'package:mechaline/screens/client/client_active_request_screen.dart';
 import 'package:mechaline/services/db.dart';
 import 'package:mechaline/services/location_service.dart';
 import 'package:mechaline/utils/ui_helpers.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show AuthChangeEvent, AuthState, SignOutReason;
 
 void main() {
+  test('only a sign-out by the server counts as a session that ended', () {
+    AuthState out(SignOutReason r) =>
+        AuthState(AuthChangeEvent.signedOut, null, signOutReason: r);
+    expect(sessionEnded(out(SignOutReason.sessionExpired)), isTrue);
+    expect(sessionEnded(out(SignOutReason.userInitiated)), isFalse);
+    expect(sessionEnded(const AuthState(AuthChangeEvent.initialSession, null)), isFalse);
+  });
+
   test('money is whole rupees with separators', () {
     expect(rs(99999999), 'Rs 99,999,999');
     expect(rs(1500.75), 'Rs 1,501');
