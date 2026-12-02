@@ -32,6 +32,15 @@ class NotificationService {
   /// Opens the screen for a tapped push (set in main.dart, which knows the screens).
   void Function(Map<String, dynamic> data)? onOpen;
 
+  /// False while the splash is up: a tap then waits in [_pending], otherwise
+  /// its screen would open on top of the splash.
+  bool splashDone = false;
+  Map<String, dynamic>? _pending;
+  bool _launchChecked = false;
+
+  /// The chat on screen: its messages need no notification.
+  String? openChatId;
+
   bool _isInitialized = false;
   String? _token;
   StreamSubscription<String>? _tokenSub;
@@ -40,13 +49,13 @@ class NotificationService {
     if (_isInitialized) return;
 
     const settings = InitializationSettings(
-      android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+      android: AndroidInitializationSettings('ic_notification'),
       iOS: DarwinInitializationSettings(),
     );
     await _notifications.initialize(
       settings,
       onDidReceiveNotificationResponse: (r) {
-        if (r.payload != null) onOpen?.call(jsonDecode(r.payload!));
+        if (r.payload != null) _open(jsonDecode(r.payload!));
       },
     );
     await _notifications
@@ -57,7 +66,7 @@ class NotificationService {
     FirebaseMessaging.onMessage.listen((m) {
       _events.add(m.data);
       final n = m.notification;
-      if (n != null) {
+      if (n != null && (openChatId == null || m.data['chat_id'] != openChatId)) {
         showNotification(
             id: m.hashCode,
             title: n.title ?? 'MechaLine',
@@ -66,16 +75,30 @@ class NotificationService {
       }
     });
     // Tapped while the app was in the background.
-    FirebaseMessaging.onMessageOpenedApp.listen((m) => onOpen?.call(m.data));
+    FirebaseMessaging.onMessageOpenedApp.listen((m) => _open(m.data));
 
     _isInitialized = true;
   }
 
+  void _open(Map<String, dynamic> data) =>
+      splashDone ? onOpen?.call(data) : _pending = data;
+
   /// Tapped while the app was closed: call once the home screen is shown.
   Future<void> openInitialPush() async {
     try {
-      final m = await FirebaseMessaging.instance.getInitialMessage();
-      if (m != null) onOpen?.call(m.data);
+      var data = _pending ??
+          (await FirebaseMessaging.instance.getInitialMessage())?.data;
+      _pending = null;
+      // One the app showed itself (it was open then, closed since).
+      if (data == null && !_launchChecked) {
+        final launch = await _notifications.getNotificationAppLaunchDetails();
+        final payload = launch?.notificationResponse?.payload;
+        if (launch?.didNotificationLaunchApp == true && payload != null) {
+          data = jsonDecode(payload) as Map<String, dynamic>;
+        }
+      }
+      _launchChecked = true;
+      if (data != null) onOpen?.call(data);
     } catch (e) {
       debugPrint('Initial push failed: $e');
     }

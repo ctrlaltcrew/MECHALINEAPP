@@ -10,6 +10,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:mechaline/models/chat_message.dart';
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/services/chat_service.dart';
+import 'package:mechaline/services/notification_service.dart';
 import 'package:mechaline/utils/constants.dart';
 import 'package:mechaline/utils/ui_helpers.dart';
 import 'package:intl/intl.dart';
@@ -44,6 +45,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    NotificationService().openChatId = widget.chatId;
     _messageController.addListener(() {
       final hasText = _messageController.text.trim().isNotEmpty;
       if (hasText != _hasText) setState(() => _hasText = hasText);
@@ -87,6 +89,10 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    // A tapped push may already have opened another chat.
+    if (NotificationService().openChatId == widget.chatId) {
+      NotificationService().openChatId = null;
+    }
     _messageController.dispose();
     _scrollController.dispose();
     _audioRecorder.dispose();

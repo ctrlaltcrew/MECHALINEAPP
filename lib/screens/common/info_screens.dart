@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:mechaline/utils/constants.dart';
 import 'package:mechaline/utils/ui_helpers.dart';
 
-const supportEmail = 'mechalineofficalal@gmail.com';
+const supportEmail = 'mechalineofficlal@gmail.com';
 const supportPhone = '+92 370 4062926';
 const supportHours = 'Monday to Friday, 9 AM to 6 PM (Pakistan time)';
 

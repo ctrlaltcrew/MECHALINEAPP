@@ -34,6 +34,7 @@ class _SplashScreenState extends State<SplashScreen>
   @override
   void initState() {
     super.initState();
+    NotificationService().splashDone = false;
 
     _progressController = AnimationController(
       vsync: this,
@@ -73,6 +74,7 @@ class _SplashScreenState extends State<SplashScreen>
     }
     if (!mounted) return;
     Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => next));
+    NotificationService().splashDone = true;
     if (next is! OnboardingScreen && next is! AdminApprovalsScreen) {
       NotificationService().openInitialPush();
     }

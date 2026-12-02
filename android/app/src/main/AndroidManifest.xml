@@ -25,6 +25,11 @@
         android:label="MechaLine"
         android:icon="@mipmap/ic_launcher">
 
+        <!-- Status bar icon of pushes Android shows itself -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_notification"/>
+
         <!-- Google Maps API Key -->
         <meta-data
             android:name="com.google.android.geo.API_KEY"

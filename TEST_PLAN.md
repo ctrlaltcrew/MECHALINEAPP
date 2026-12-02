@@ -28,7 +28,7 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | 2 Sign-up & sign-in | 22 | 12 | 0 | 10 | 0 |
 | 3 Password reset | 8 | 4 | 2 | 2 | 0 |
 | 4 Mechanic onboarding & approval | 14 | 5 | 4 | 5 | 0 |
-| 5 Profiles & settings | 22 | 20 | 1 | 1 | 0 |
+| 5 Profiles & settings | 22 | 21 | 1 | 0 | 0 |
 | 6 Location & matching | 12 | 12 | 0 | 0 | 0 |
 | 7 Explore & workshop page | 16 | 16 | 0 | 0 | 0 |
 | 8 Creating a request | 16 | 14 | 0 | 1 | 1 |
@@ -36,18 +36,18 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | 10 Fare negotiation | 14 | 14 | 0 | 0 | 0 |
 | 11 Job progress | 14 | 14 | 0 | 0 | 0 |
 | 12 Completion, payment & review | 13 | 13 | 0 | 0 | 0 |
-| 13 Cancellation | 9 | 8 | 1 | 0 | 0 |
+| 13 Cancellation | 9 | 9 | 0 | 0 | 0 |
 | 14 Chat | 20 | 18 | 0 | 2 | 0 |
-| 15 Push notifications | 22 | 2 | 1 | 19 | 0 |
+| 15 Push notifications | 22 | 20 | 0 | 2 | 0 |
 | 16 History, earnings & bookings | 11 | 9 | 0 | 1 | 1 |
 | 17 Security & data rules | 18 | 18 | 0 | 0 | 0 |
 | 18 Network, lifecycle & permissions | 16 | 13 | 0 | 1 | 2 |
 | 19 UI & visual quality | 20 | 13 | 7 | 0 | 0 |
 | 20 Input validation & edge cases | 14 | 12 | 0 | 2 | 0 |
-| 21 Performance | 7 | 4 | 1 | 2 | 0 |
-| **Total** | **308** | 240 | 17 | 46 | 5 |
+| 21 Performance | 7 | 5 | 1 | 1 | 0 |
+| **Total** | **308** | 261 | 15 | 27 | 5 |
 
-First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The 17 cases still marked FAIL wait for a re-test that needs a sign-in, an admin, the reset email or the push key; their bugs say what is missing.
+First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The 15 cases still marked FAIL wait for a re-test, most of them needing a sign-in, an admin or the reset email; their bugs say what is missing.
 
 ---
 
@@ -112,9 +112,9 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 4.08 | Admin login | AD1 logs in | Opens "Pending mechanics" | EMU | BLOCKED | Needs the owner to create and sign in an admin account |
 | 4.09 | Admin list | Admin views pending mechanics | M2 listed with shop, city, email, phone, CNIC, license | EMU | BLOCKED | SQL part passes: an admin can list pending mechanics with their CNIC number. Screen needs the admin sign-in. No CNIC photos exist (BUG-68) |
 | 4.10 | Admin approves | Approve M2 | Snackbar; M2 leaves the list | EMU | BLOCKED | SQL part passes (approval works, rolled back). Screen needs the admin sign-in |
-| 4.11 | Approval push | After 4.10 | M2 gets "🎉 Account Approved" | EMU | BLOCKED | BUG-22 |
+| 4.11 | Approval push | After 4.10 | M2 gets "🎉 Account Approved" | EMU | BLOCKED | Push works now; needs an admin account |
 | 4.12 | Approved mechanic gets jobs | M2 opens the dashboard | Sees nearby open jobs; listed on Explore | EMU | FAIL | BUG-38: is_available=false after sign-up, so 0 jobs; correct once set available (SQL) |
-| 4.13 | Admin rejects | Reject a pending mechanic | "Account Not Approved" push; still no jobs | EMU | BLOCKED | SQL part passes: a rejected mechanic gets 0 jobs. Push blocked by BUG-22 |
+| 4.13 | Admin rejects | Reject a pending mechanic | "Account Not Approved" push; still no jobs | EMU | BLOCKED | SQL part passes: a rejected mechanic gets 0 jobs. Push works now; needs an admin account |
 | 4.14 | Non-admin can't use admin RPC | Client calls `set_mechanic_approval` | Refused: "admins only" | SQL | PASS | Refused: admins only |
 
 ## 5. Profiles & settings
@@ -124,7 +124,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 5.02 | Client edit profile | Change name, phone, address, vehicle; Save | "Profile updated successfully!"; survives app restart | EMU | PASS | Name saved, in DB, kept after restart (see BUG-06 for empty name / vehicle) |
 | 5.03 | Client profile photo | Change the photo | Uploads and shows after restart | EMU | PASS | BUG-47 · failed on the first run, passed on the re-test |
 | 5.04 | Client "Use Current Location" | Tap it in Edit Profile | Fills the address and location from GPS | EMU | PASS | Works but awkward: BUG-07, BUG-08 |
-| 5.05 | Notifications toggle | Turn notifications off | No visible pushes for this user (see 15.18) | EMU | BLOCKED | Switch saves on and off; whether pushes stop can't be checked until BUG-22 is fixed |
+| 5.05 | Notifications toggle | Turn notifications off | No visible pushes for this user (see 15.18) | EMU | PASS | No visible pushes while off, back when on (15.18) |
 | 5.06 | Theme toggle (client) | Toggle the theme | Whole app switches dark/light; choice kept after restart | EMU | PASS | Settings item flips theme; kept after restart |
 | 5.07 | Languages / About / Support | Open each menu item | Opens without a crash; support phone and email links work | EMU | PASS | BUG-05, BUG-14 · failed on the first run, passed on the re-test |
 | 5.08 | My Bookings from profile | Open My Bookings | Lists the client's requests with the right status | EMU | PASS | BUG-15 · failed on the first run, passed on the re-test |
@@ -138,7 +138,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 5.16 | Price list edit/remove | Remove one and change one | Saved correctly | EMU | PASS | Remove + edit saved (Oil change 1800) |
 | 5.17 | Price list bad rows | Row with no name, or price 0 | Bad row dropped, others saved | EMU | PASS | Empty-name and Rs 0 rows dropped |
 | 5.18 | Price list limit | Add 30 rows | "Add service" disappears at 30 | EMU | PASS | Add service gone after 30 rows (1 + 29 taps) |
-| 5.19 | Available/Offline toggle | Mechanic goes Offline | Stops getting jobs and pushes; Explore shows offline | EMU | PASS | Jobs stop at once; client sees 'offline' within the 2-minute heartbeat. Push part depends on BUG-22 |
+| 5.19 | Available/Offline toggle | Mechanic goes Offline | Stops getting jobs and pushes; Explore shows offline | EMU | PASS | Jobs stop at once; client sees 'offline' within the 2-minute heartbeat. Push part not tried |
 | 5.20 | Theme toggle (mechanic) | Toggle the theme | Whole app switches | EMU | PASS | Theme switch works in both directions |
 | 5.21 | Change password (mechanic) | Profile → Change Password | Reset email sent | EMU | FAIL | BUG-17 |
 | 5.22 | Other user's profile | Client opens a mechanic's full profile | Public info only; no CNIC, license or DOB | EMU | PASS | BUG-39. CNIC/licence/DOB are protected · failed on the first run, passed on the re-test |
@@ -275,7 +275,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 |---|---|---|---|---|---|---|
 | 13.01 | Cancel pending request | Client cancels before anyone accepts | "Request cancelled successfully"; leaves mechanics' lists | EMU | PASS | 'Request cancelled successfully' (only from Profile > Active Requests; no Cancel on the request screen); BUG-63 |
 | 13.02 | Cancel removes from mechanic at once | M1 has the job open | Disappears via push, or within 15 s | EMU | PASS | Gone from the mechanic in ~5 s (refresh; push down) |
-| 13.03 | Cancel after accept | Client cancels an accepted job | M1 gets "❌ Job Cancelled"; job leaves M1's active screen | EMU | FAIL | Cancelled OK; mechanic's real Active Job tab clears, but the screen opened after Accept stays on 'ACCEPTED' (BUG-25) and no 'Job Cancelled' alert (push down, BUG-22) |
+| 13.03 | Cancel after accept | Client cancels an accepted job | M1 gets "❌ Job Cancelled"; job leaves M1's active screen | EMU | PASS | Failed on the first run, passed on the re-test: alert arrives and the job is gone (BUG-22, BUG-25) |
 | 13.04 | Cancel while on the way | Client cancels during on_the_way | Allowed; M1 notified | EMU | PASS | Server allows cancel from on_the_way (SQL); app shows Cancel for every active status except in_progress |
 | 13.05 | Cancel hidden in progress | Job in_progress | No Cancel button for the client | EMU | PASS | UI hides Cancel for in_progress; server does not (BUG-31) |
 | 13.06 | Keep request | Tap Cancel, then "Keep Request" | Nothing changes | EMU | PASS | |
@@ -312,26 +312,26 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 |---|---|---|---|---|---|---|
 | 15.01 | Permission prompt | First sign-in on Android 13+ | Notification permission prompt | EMU | PASS | Prompt appears on launch after sign-in |
 | 15.02 | Token saved | After sign-in | Row in `device_tokens` for the user | SQL | PASS | Both phones have a row in device_tokens |
-| 15.03 | New job push (foreground) | M1 app open; client creates a job | "🔧 New Job Nearby!" banner; list refreshes | EMU | BLOCKED | BUG-22: every push is refused |
-| 15.04 | New job push (background) | M1 app in the background | Notification in the tray | EMU | BLOCKED | BUG-22: every push is refused |
-| 15.05 | New job push (killed) | M1 app swiped away | Notification still arrives | EMU | BLOCKED | BUG-22: every push is refused |
-| 15.06 | Direct booking push | Direct request to M1 | "📌 Direct Job Booking!" to M1 only | EMU | BLOCKED | BUG-22: every push is refused |
-| 15.07 | Accepted push | M1 accepts | Client gets "✅ Mechanic Accepted!" | EMU | BLOCKED | BUG-22: every push is refused |
-| 15.08 | Fare proposal push | First fare / Propose Fare | Other side gets "💰 New Fare Proposal" | EMU | BLOCKED | BUG-22: every push is refused |
-| 15.09 | Counter-offer push | Either side counters | Other side gets "💰 New Fare Counter-Offer" | EMU | BLOCKED | BUG-22: every push is refused |
-| 15.10 | Fare confirmed push | Both agree | Other side gets "✅ Fare Confirmed!" | EMU | BLOCKED | BUG-22: every push is refused |
-| 15.11 | Status pushes | On the way, arrived, started, completed | Client gets each one, once | EMU | BLOCKED | BUG-22: every push is refused |
-| 15.12 | Chat push | Send a message | Other side gets "💬 Name: text" (photo/voice labels) | EMU | BLOCKED | BUG-22: every push is refused |
-| 15.13 | No push to sender | Any event | The person who acted gets no push | EMU | BLOCKED | BUG-22: every push is refused |
-| 15.14 | Tap push: chat | Tap a chat push | Opens that chat | EMU | BLOCKED | BUG-22: every push is refused |
-| 15.15 | Tap push: job (client) | Tap an accepted or status push | Opens the active request screen | EMU | BLOCKED | BUG-22: every push is refused |
-| 15.16 | Tap push: job (mechanic) | Tap a fare or cancel push | Opens the active job screen with a title bar | EMU | BLOCKED | BUG-22: every push is refused |
-| 15.17 | Tap push when app killed | Kill the app, tap a push | App opens, goes past splash to the right screen | EMU | BLOCKED | BUG-22: every push is refused |
-| 15.18 | Notifications off | User turned notifications off | No visible pushes; silent job_taken still works | EMU | BLOCKED | BUG-22: every push is refused |
-| 15.19 | Logout stops pushes | Log out of M1, create a job | Phone gets nothing; token row gone | EMU | BLOCKED | BUG-22: every push is refused |
-| 15.20 | Account switch on one phone | Log out of C1, log in as M1 on the same phone | Pushes go to M1, not C1 | EMU | BLOCKED | BUG-22: every push is refused |
-| 15.21 | No duplicate notifications | Any event with the app open | Exactly one notification | EMU | BLOCKED | BUG-22: every push is refused |
-| 15.22 | Function errors | Edge Function logs after the run | No 403, 500 or FCM errors | DASH | FAIL | BUG-22: all 25 calls on record returned 403 'forbidden' |
+| 15.03 | New job push (foreground) | M1 app open; client creates a job | "🔧 New Job Nearby!" banner; list refreshes | EMU | PASS | Arrived with the app open |
+| 15.04 | New job push (background) | M1 app in the background | Notification in the tray | EMU | PASS | Arrived in the background |
+| 15.05 | New job push (killed) | M1 app swiped away | Notification still arrives | EMU | PASS | Arrived with the app closed (tested with a direct booking, same send path) |
+| 15.06 | Direct booking push | Direct request to M1 | "📌 Direct Job Booking!" to M1 only | EMU | PASS | Arrived with the app closed; tap opens the dashboard with the job |
+| 15.07 | Accepted push | M1 accepts | Client gets "✅ Mechanic Accepted!" | EMU | PASS | Arrived once |
+| 15.08 | Fare proposal push | First fare / Propose Fare | Other side gets "💰 New Fare Proposal" | EMU | PASS | Arrived once, with the price |
+| 15.09 | Counter-offer push | Either side counters | Other side gets "💰 New Fare Counter-Offer" | EMU | PASS | Both directions, with the new price |
+| 15.10 | Fare confirmed push | Both agree | Other side gets "✅ Fare Confirmed!" | EMU | PASS | Arrived once |
+| 15.11 | Status pushes | On the way, arrived, started, completed | Client gets each one, once | EMU | PASS | On the way, arrived, started, completed: one each |
+| 15.12 | Chat push | Send a message | Other side gets "💬 Name: text" (photo/voice labels) | EMU | PASS | Text and photo label. Voice label not tried: the emulator crashes when recording. No notification when that chat is already open (BUG-81) |
+| 15.13 | No push to sender | Any event | The person who acted gets no push | EMU | PASS | None of the events notified the person who acted |
+| 15.14 | Tap push: chat | Tap a chat push | Opens that chat | EMU | PASS | Opens the chat from the background and with the app closed |
+| 15.15 | Tap push: job (client) | Tap an accepted or status push | Opens the active request screen | EMU | PASS | Opens the request |
+| 15.16 | Tap push: job (mechanic) | Tap a fare or cancel push | Opens the active job screen with a title bar | EMU | PASS | Fare and cancel: active job screen with a title bar. Tapping a group of several collapsed notifications only opens the app (Android behaviour) |
+| 15.17 | Tap push when app killed | Kill the app, tap a push | App opens, goes past splash to the right screen | EMU | PASS | Failed first: Back led to the splash for good (BUG-80). Passed after the fix |
+| 15.18 | Notifications off | User turned notifications off | No visible pushes; silent job_taken still works | EMU | PASS | Message and new job: sent 0; the silent job_taken after a cancel: sent 1 |
+| 15.19 | Logout stops pushes | Log out of M1, create a job | Phone gets nothing; token row gone | EMU | BLOCKED | Needs the owner to sign out and in on a phone |
+| 15.20 | Account switch on one phone | Log out of C1, log in as M1 on the same phone | Pushes go to M1, not C1 | EMU | BLOCKED | Needs the owner to sign out and in on a phone |
+| 15.21 | No duplicate notifications | Any event with the app open | Exactly one notification | EMU | PASS | One notification per event with the app open |
+| 15.22 | Function errors | Edge Function logs after the run | No 403, 500 or FCM errors | DASH | PASS | From the database log of function calls, not the dashboard: 27 of 27 returned 200 after the key was set |
 
 ## 16. History, earnings & bookings
 | ID | Test | Steps | Expected | Where | Result | Notes |
@@ -438,7 +438,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 21.01 | Dashboard load | Open the dashboards | Data within 3 s | EMU | FAIL | BUG-77 |
 | 21.02 | Map with many markers | 20+ mechanics nearby | Smooth pan and zoom | EMU | BLOCKED | Needs seeded data; Needs 20+ fake mechanics in the live database; better done after the cutover wipe or on a separate project |
 | 21.03 | Long chat | 200+ messages | Opens fast; smooth scroll | EMU | PASS | Needs seeded data; 215 messages: opens in ~3.5 s, 312 frames with 0 dropped while scrolling. Opens at the oldest message (BUG-41) |
-| 21.04 | Push delay | Event to notification time | Under 5 s | EMU | BLOCKED | BUG-22 |
+| 21.04 | Push delay | Event to notification time | Under 5 s | EMU | PASS | About 1 to 4 s on the emulators |
 | 21.05 | Battery and background | Mechanic app open 30 min | No runaway CPU; 15 s refresh stops when closed | EMU | PASS | 31 min open: 5 s of CPU in total (0.3%). In the background: 110 bytes in 90 s, so the 15 s refresh stops |
 | 21.06 | APK size | Release APK | Note the size (67 MB now); consider app bundle splits | EMU | PASS | 67 MB universal APK (3 CPU types). An app bundle would send each phone roughly a third of the native code |
 | 21.07 | Database load | Supabase reports after the run | No slow queries flagged | DASH | PASS | pg_stat_statements: app queries average 0.2-21 ms, slowest single call 815 ms. Dashboard report not opened |
@@ -452,6 +452,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 2026-12-01 (paused) | same build | same emulators, still running | Claude + owner | Paused after 18.08. Next: 18.10 (notification prompt shown, deny not yet verified), 18.09, 18.11-18.14, 19.x UI, 20.x validation, 21.x performance, 2.x sign-up/logout (signs a phone out), 13.x done. Pending test data: direct cargo request c4664662 and TEST JOB 4 still open — cancel at the end |
 | 2026-12-02 | same build (eba4d16) | same emulators, plus a signed-out Android profile for sign-up checks (removed after) | Claude + owner | Every case now has a result: 196 pass, 61 fail, 46 blocked, 5 skip. Blocked cases need the push secret fixed (BUG-22), an admin account, or the owner to sign in |
 | 2026-12-02 (re-test) | app-release.apk 1.1 (2) with the bug fixes | same emulators | Claude | Full job flow twice (photo, cargo, counter-offers both ways, double taps, review, close), cancel, offline start and submit, EDGE, location off, dark mode, small phone with large text. Found and fixed on the way: mechanic Profile crashed on a stream listened to twice; request map could stop half way to the client's position; review page said 'Mechanic' instead of the name; dark workshop buttons were invisible |
+| 2026-12-02 (push) | app-release.apk 1.1 (2) after 8cb0220 plus the BUG-80 to 82 fixes | same emulators | Claude | Push works since the Firebase key was set. Section 15 run except sign-out and account switch. Found and fixed BUG-80, 81, 82. Support email corrected |
 
 ## Bugs found
 | Bug | Test ID | Severity (Blocker / Major / Minor / Cosmetic) | What happens | Expected | Status |
@@ -477,7 +478,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | BUG-19 | 7.03 | Major | Mechanic cards (Explore, Booking, Home) show rating 4.7 and '20 min' when the mechanic has no reviews (real rating 0.00); no distance on the Explore card | Show 'New' or no stars when unrated; real distance/ETA | Fixed, re-tested 2 Dec 2026 |
 | BUG-20 | 7.05 | Major | Workshop page header shows '4.7' (mechanic is unrated), '1 km away' (real 5.5 km / 7.4 km road), and fixed hours '9:00 AM - 8:00PM (Mon-Fri)'; the mechanic's bio saved in 5.10 isn't shown anywhere | Real rating, real distance, no made-up hours; About tab shows the bio | Fixed, re-tested 2 Dec 2026 |
 | BUG-21 | 7.12 | Major | Call buttons do nothing: canLaunchUrl('tel:') returns false on Android 11+ because AndroidManifest has no <queries> for tel/DIAL; no message shown | Dialer opens with the number (add <queries> intent DIAL tel, or call launchUrl without canLaunchUrl) | Fixed, re-tested 2 Dec 2026 |
-| BUG-22 | 15.01 | Blocker | Every push is rejected: send-push returns 403 'forbidden' because the Vault secret push_secret no longer matches the function's PUSH_SECRET (likely after the rotation). Message 'hello from client test' produced no notification | Both secrets set to the same new value; pushes return 200 | Half fixed: the secret matches again; `FCM_SERVICE_ACCOUNT` still has to be set to the full key file |
+| BUG-22 | 15.01 | Blocker | Every push is rejected: send-push returns 403 'forbidden' because the Vault secret push_secret no longer matches the function's PUSH_SECRET (likely after the rotation). Message 'hello from client test' produced no notification | Both secrets set to the same new value; pushes return 200 | Fixed, re-tested 2 Dec 2026 |
 | BUG-23 | 14.10 | Minor | Messages are never marked read: ChatService.markMessagesAsRead exists but no screen calls it, so is_read stays false and the 'New' badge never clears | Opening a chat marks the other side's messages read | Fixed, re-tested 2 Dec 2026 |
 | BUG-24 | 9.01 | Minor | Job card repeats the client name and phone twice and cuts the actual problem off ('TEST JOB 1 - car wont start, …'; 'battery dead' never shown). No distance shown. Title is stored cut at 30 chars | Card shows the issue text, distance, one client line | Fixed, re-tested 2 Dec 2026 |
 | BUG-25 | 9.07 | Major | After 'Accept Job' the active job screen opens with yellow double-underlined monospace text, no app bar, content under the status bar: mechanic_dashboard_screen.dart:566 pushes MechanicActiveJobScreen without a Scaffold | Normal themed screen with an app bar (wrap in Scaffold like main.dart:77) | Fixed, re-tested 2 Dec 2026 |
@@ -535,3 +536,6 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | BUG-77 | 21.01 | Minor | Client cold start: dashboard at about 5.7 s, map and real mechanic count at about 10-11 s. Until then it shows the made-up '8 mechanics found near you' (release build, emulator) | Data within 3 s; a spinner instead of a fake number | Made-up count removed; start time not measured again |
 | BUG-78 | 19.07 | Cosmetic | Searching chats for a name with no match shows a blank white area | 'No chats found' message | Fixed, re-tested 2 Dec 2026 |
 | BUG-79 | 2.20 | Minor | The 'Phone Number Required' dialog can be skipped with the Back button, and Save takes any text as a phone number | Back blocked (PopScope); basic phone check | Fixed in code, not re-tested |
+| BUG-80 | 15.17 | Major | Tapping a notification while the app is closed opens the chat on top of the splash; Back then shows the splash logo for good and the app must be restarted | Back goes to the dashboard | Fixed, re-tested 2 Dec 2026 |
+| BUG-81 | 15.12 | Minor | A message also makes a notification when its chat is already open on screen | No notification for the open chat | Fixed, re-tested 2 Dec 2026 |
+| BUG-82 | 15.03 | Cosmetic | The status bar icon of notifications is a plain grey square | White logo | Fixed, re-tested 2 Dec 2026 |
