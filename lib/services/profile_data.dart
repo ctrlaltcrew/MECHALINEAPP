@@ -60,11 +60,12 @@ Map<String, dynamic> appProfile(Map<String, dynamic> r, [Map<String, dynamic>? p
 /// Writes app-style updates for [id] into both tables.
 Future<void> saveProfileUpdates(String id, Map<String, dynamic> updates) async {
   final parts = splitProfileUpdates(updates);
-  if (parts.profile.isNotEmpty) {
-    await db.from('profiles').update(parts.profile).eq('id', id);
-  }
+  // Private first: kyc_completed must not be set without the CNIC.
   if (parts.private.isNotEmpty) {
     await db.from('profile_private').upsert({'id': id, ...parts.private});
+  }
+  if (parts.profile.isNotEmpty) {
+    await db.from('profiles').update(parts.profile).eq('id', id);
   }
 }
 

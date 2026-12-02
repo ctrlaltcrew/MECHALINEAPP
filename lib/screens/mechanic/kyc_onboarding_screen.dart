@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/screens/mechanic/mechanic_dashboard_screen.dart';
@@ -96,6 +97,19 @@ class _KycOnboardingScreenState extends State<KycOnboardingScreen> {
   File? _cnicBack;
   bool _saving = false;
 
+  Future<void> _pickDob() async {
+    final now = DateTime.now();
+    final format = DateFormat('dd/MM/yyyy');
+    final d = await showDatePicker(
+      context: context,
+      initialDate: format.tryParse(_dobController.text) ?? DateTime(now.year - 25),
+      firstDate: DateTime(now.year - 90),
+      lastDate: DateTime(now.year - 18, now.month, now.day),
+      initialDatePickerMode: DatePickerMode.year,
+    );
+    if (d != null) _dobController.text = format.format(d);
+  }
+
   String? _personalProblem() {
     if (_fullNameController.text.trim().isEmpty) return 'Please enter your name';
     if (!RegExp(r'^\d{13}$').hasMatch(_cnicController.text.replaceAll('-', '').trim())) {
@@ -153,7 +167,7 @@ class _KycOnboardingScreenState extends State<KycOnboardingScreen> {
         'shop_name': _workshopNameController.text.trim(),
         'address': _shopLocationController.text.trim(),
         'max_distance_km':
-            (double.tryParse(_distanceController.text.trim()) ?? 15.0).clamp(1, 30),
+            (double.tryParse(_distanceController.text.trim()) ?? 15).clamp(1, 30).round(),
         'experience_years': int.parse(_experienceController.text.trim()),
         'city': _cityController.text.trim(),
         'skills': _selectedServices,
@@ -297,6 +311,8 @@ class _KycOnboardingScreenState extends State<KycOnboardingScreen> {
             labelText: 'Date of birth',
             hintText: 'DD/MM/YYYY',
             prefixIcon: Icons.calendar_today_outlined,
+            readOnly: true,
+            onTap: _pickDob,
           ),
           const SizedBox(height: 16),
           Text(

@@ -25,9 +25,9 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | Section | Total | Pass | Fail | Blocked | Skip |
 |---|---|---|---|---|---|
 | 1 Install & launch | 6 | 5 | 0 | 0 | 1 |
-| 2 Sign-up & sign-in | 22 | 18 | 0 | 4 | 0 |
+| 2 Sign-up & sign-in | 22 | 19 | 0 | 3 | 0 |
 | 3 Password reset | 8 | 7 | 0 | 1 | 0 |
-| 4 Mechanic onboarding & approval | 14 | 11 | 3 | 0 | 0 |
+| 4 Mechanic onboarding & approval | 14 | 14 | 0 | 0 | 0 |
 | 5 Profiles & settings | 22 | 22 | 0 | 0 | 0 |
 | 6 Location & matching | 12 | 12 | 0 | 0 | 0 |
 | 7 Explore & workshop page | 16 | 16 | 0 | 0 | 0 |
@@ -45,9 +45,9 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | 19 UI & visual quality | 20 | 16 | 4 | 0 | 0 |
 | 20 Input validation & edge cases | 14 | 12 | 0 | 2 | 0 |
 | 21 Performance | 7 | 5 | 1 | 1 | 0 |
-| **Total** | **308** | 285 | 8 | 10 | 5 |
+| **Total** | **308** | 289 | 5 | 9 | 5 |
 
-First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The 8 cases still marked FAIL wait for a re-test, some of them needing a new mechanic sign-up; their bugs say what is missing.
+First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The 5 cases still marked FAIL wait for a re-test, some of them needing a new mechanic sign-up; their bugs say what is missing.
 
 ---
 
@@ -78,7 +78,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 2.12 | Email login | Log in as C1 | Client dashboard | EMU | PASS | Owner signed both accounts in with email and password on the emulators (2026-12-01) |
 | 2.13 | Wrong password | Wrong password for C1 | Error mentions "Forgot password"; no crash | EMU | PASS | Owner: "Incorrect email or password. If you haven't signed in since the app update, tap Forgot password…"; stays on Sign in, then signs in with the right one |
 | 2.14 | Unknown email | Log in with an unused email | Clear error message | EMU | PASS | Owner: same message as a wrong password, so it doesn't reveal which emails have accounts |
-| 2.15 | Google sign-in, new user | Google account with no profile | Role picker, phone and optional CNIC; then the dashboard | EMU | BLOCKED | User signs in; Needs owner to type a password or pick an account |
+| 2.15 | Google sign-in, new user | Google account with no profile | Role picker, phone and optional CNIC; then the dashboard | EMU | PASS | Owner signed in with Google, chose Mechanic: profile created as pending with name, phone and photo, then the details screens |
 | 2.16 | Google sign-in, existing user | Google account that has a profile | Straight to dashboard | EMU | BLOCKED | Needs owner to type a password or pick an account |
 | 2.17 | Google account chooser | Log out, then tap Google again | Account chooser shows instead of auto-picking | EMU | BLOCKED | Needs owner to type a password or pick an account |
 | 2.18 | Google sign-in cancelled | Back out of the chooser | Returns to login; no error or spinner left behind | EMU | PASS | Emulator profile with no Google account: Back from Google's sign-in page returns to Sign in, no error or spinner |
@@ -102,9 +102,9 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 ## 4. Mechanic onboarding & approval
 | ID | Test | Steps | Expected | Where | Result | Notes |
 |---|---|---|---|---|---|---|
-| 4.01 | KYC screens | New mechanic M2 goes through KYC (Personal → Business → Shop Location) | Each step validates; Back and Continue work | EMU | FAIL | No way to reach these screens (BUG-69) |
-| 4.02 | KYC required fields | Continue with name or CNIC empty | "Please enter your Name and CNIC" | EMU | FAIL | BUG-69: screens can't be reached; sign-up itself does require name and CNIC |
-| 4.03 | KYC saved | Finish KYC and reopen the profile | All values saved; CNIC hidden from other users | EMU | FAIL | BUG-68, BUG-69: text fields and CNIC number are saved from sign-up and the number is hidden from others (SQL), but CNIC photos are never saved |
+| 4.01 | KYC screens | New mechanic M2 goes through KYC (Personal → Business → Shop Location) | Each step validates; Back and Continue work | EMU | PASS | Failed on the first run. Re-test with a Google mechanic: Personal, then Business (shop address is here, no third step); Back keeps the values; offered again after a restart until finished |
+| 4.02 | KYC required fields | Continue with name or CNIC empty | "Please enter your Name and CNIC" | EMU | PASS | Short CNIC, missing CNIC photos and missing workshop name each give their own message |
+| 4.03 | KYC saved | Finish KYC and reopen the profile | All values saved; CNIC hidden from other users | EMU | PASS | Failed on the first run, and again on the re-test (BUG-91, fixed). Then all details, shop position, CNIC number, date of birth and both photos saved. CNIC is in the private table, checked in section 17 |
 | 4.04 | Pending mechanic sees no jobs | M2 opens the dashboard while a job is open nearby | "No available jobs"; status shown as pending | EMU | PASS | SQL as a pending mechanic: 0 jobs. Dashboard code shows 'Account Pending Approval'; screen itself not viewed |
 | 4.05 | Pending mechanic not on Explore | Client opens Explore near M2's shop | M2 not listed | EMU | PASS | SQL: pending mechanic not returned by nearby_mechanics |
 | 4.06 | Pending can't accept | M2 calls `accept_request` through the API | Refused: "only approved mechanics" | SQL | PASS | Refused: only approved mechanics can accept jobs |
@@ -525,7 +525,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | BUG-66 | 20.12 | Blocker | A mechanic can fake work and ratings through the API: create a request as their own client, accept it, complete it for any amount and give themselves 5 stars (checked in a rolled-back transaction: earnings +5000, rating 4.0 to 4.5). Nothing checks client_id <> mechanic_id, and any mechanic account can create requests | Refuse requests by non-clients and jobs where client and mechanic are the same person | Fixed on the server, checked with security_check.sql |
 | BUG-67 | 18.15 | Major | Opening Chats deletes every chat idle for over a day unless its latest job is open, for both people. After a finished job the client and mechanic lose the whole conversation, photos included, the next day. The import also stamps old chats with the import time (July chat shows 'Nov 23'), so imported finished chats would go the day after cutover | Keep chats, or keep them for months; don't let one side's app delete them for both | Fixed on the server |
 | BUG-68 | 2.03 | Major | Mechanic sign-up demands CNIC front and back photos, then throws them away: register_screen.dart never uploads or saves them, so the admin has nothing to check the CNIC number against | Photos uploaded to a private bucket and shown to the admin | Fixed, re-tested 2 Dec 2026 |
-| BUG-69 | 4.01 | Minor | The KYC screens can't be reached: nothing opens kyc_onboarding_screen.dart, and it has no Shop Location step. A mechanic who signs up with Google never enters shop, skills, CNIC photos or location | Send Google mechanics through KYC, or delete the screen and collect the fields at sign-up | Fixed in code, not re-tested |
+| BUG-69 | 4.01 | Minor | The KYC screens can't be reached: nothing opens kyc_onboarding_screen.dart, and it has no Shop Location step. A mechanic who signs up with Google never enters shop, skills, CNIC photos or location | Send Google mechanics through KYC, or delete the screen and collect the fields at sign-up | Fixed, re-tested 3 Dec 2026 with a Google mechanic |
 | BUG-70 | 3.01 | Major | Forgot password on the Sign in screen shows no message at all, success or failure. login_screen.dart:576 uses the closed dialog's context and throws 'Null check operator used on a null value' (2 of 2 logged runs) | 'Password reset email sent' or the error is shown | Fixed, re-tested 2 Dec 2026 |
 | BUG-71 | 2.02 | Minor | Sign-up saves the password as typed but sign-in trims it, so a password that starts or ends with a space can never sign in (from the code) | Same handling on both screens; don't trim passwords | Fixed in code, not re-tested |
 | BUG-72 | 2.09 | Major | 'Terms and Conditions' on sign-up is red like a link but does nothing, and the app holds no terms text on this screen, so users agree to something they can't read | Opens the terms; add the privacy policy too (Google Play requires one) | Fixed, re-tested 2 Dec 2026 |
@@ -541,8 +541,10 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | BUG-82 | 15.03 | Cosmetic | The status bar icon of notifications is a plain grey square | White logo | Fixed, re-tested 2 Dec 2026 |
 | BUG-83 | 15.19 | Minor | Notifications already in the tray stay there after signing out, so the next person on the phone can read them | Cleared on sign-out | Fixed, re-tested 2 Dec 2026 |
 | BUG-84 | 3.04 | Major | After a password reset the phone isn't registered for notifications until the app is restarted: Supabase reports 'passwordRecovery', not 'signedIn' | Registered straight away | Fixed in code, not re-tested (needs another reset) |
-| BUG-85 | 2.03 | Major | A new user's phone isn't registered for notifications until the app is restarted: it registers on sign-in, before the profile exists, and the database refuses it. A new mechanic would miss the approval message | Registered once the profile is created | Fixed in code, not re-tested (needs another sign-up) |
+| BUG-85 | 2.03 | Major | A new user's phone isn't registered for notifications until the app is restarted: it registers on sign-in, before the profile exists, and the database refuses it. A new mechanic would miss the approval message | Registered once the profile is created | Fixed, re-tested 3 Dec 2026: registered within a second of the profile |
 | BUG-86 | 4.13 | Minor | A rejected mechanic's dashboard says 'No available jobs, check back later' and the profile says 'Pending Admin Review' | Says the account was not approved and who to contact | Fixed, re-tested 2 Dec 2026 (dashboard; profile text not viewed) |
 | BUG-87 | 4.10 | Minor | One tap approves or rejects a mechanic, with no confirmation and no way back in the app | Ask first | Fixed, re-tested 2 Dec 2026 |
-| BUG-88 | 18.13 | Major | When the server ends a login (account deleted, session expired) the open app stays on the dashboard with old details, and every action fails | Goes to Sign in with a message, and the phone stops getting that user's notifications | Fixed, re-tested 3 Dec 2026 with a deleted admin. The message on Sign in and the admin Refresh check are not seen yet |
+| BUG-88 | 18.13 | Major | When the server ends a login (account deleted, session expired) the open app stays on the dashboard with old details, and every action fails | Goes to Sign in with a message, and the phone stops getting that user's notifications | Fixed, re-tested 3 Dec 2026 with a deleted account and with a login ended by a password change; the message shows |
 | BUG-89 | 18.13 | Major | A user can't delete their own account in the app; Google Play asks for this in apps with sign-up | Delete account in Profile, and a web page that explains how | Open, owner to decide |
+| BUG-90 | 4.01 | Minor | Date of birth in the mechanic details is a free text box: any text is accepted | Date picker, 18 years or older | Fixed, re-tested 3 Dec 2026 |
+| BUG-91 | 4.03 | Critical | A mechanic who signs up with Google can never finish the details: the radius is sent as 20.0 and the database refuses the whole save ('Something went wrong') | Saved | Fixed, re-tested 3 Dec 2026 |
