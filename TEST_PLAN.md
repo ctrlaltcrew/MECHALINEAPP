@@ -25,13 +25,13 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | Section | Total | Pass | Fail | Blocked | Skip |
 |---|---|---|---|---|---|
 | 1 Install & launch | 6 | 5 | 0 | 0 | 1 |
-| 2 Sign-up & sign-in | 22 | 14 | 0 | 8 | 0 |
+| 2 Sign-up & sign-in | 22 | 15 | 0 | 7 | 0 |
 | 3 Password reset | 8 | 6 | 0 | 2 | 0 |
-| 4 Mechanic onboarding & approval | 14 | 10 | 4 | 0 | 0 |
+| 4 Mechanic onboarding & approval | 14 | 11 | 3 | 0 | 0 |
 | 5 Profiles & settings | 22 | 22 | 0 | 0 | 0 |
 | 6 Location & matching | 12 | 12 | 0 | 0 | 0 |
 | 7 Explore & workshop page | 16 | 16 | 0 | 0 | 0 |
-| 8 Creating a request | 16 | 14 | 0 | 1 | 1 |
+| 8 Creating a request | 16 | 15 | 0 | 0 | 1 |
 | 9 Mechanic job list & accept | 14 | 14 | 0 | 0 | 0 |
 | 10 Fare negotiation | 14 | 14 | 0 | 0 | 0 |
 | 11 Job progress | 14 | 14 | 0 | 0 | 0 |
@@ -45,9 +45,9 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | 19 UI & visual quality | 20 | 16 | 4 | 0 | 0 |
 | 20 Input validation & edge cases | 14 | 12 | 0 | 2 | 0 |
 | 21 Performance | 7 | 5 | 1 | 1 | 0 |
-| **Total** | **308** | 276 | 9 | 18 | 5 |
+| **Total** | **308** | 279 | 8 | 16 | 5 |
 
-First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The 9 cases still marked FAIL wait for a re-test, some of them needing a new mechanic sign-up; their bugs say what is missing.
+First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The 8 cases still marked FAIL wait for a re-test, some of them needing a new mechanic sign-up; their bugs say what is missing.
 
 ---
 
@@ -76,7 +76,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 2.10 | Mechanic sign-up: no skills | Select no skills | "Please select at least one skill" | EMU | PASS | Message shown |
 | 2.11 | Mechanic sign-up: no CNIC photos | Skip the CNIC photos | Front and back photo errors | EMU | PASS | Front and back messages both shown, one at a time; previews appear after picking. Photos are never uploaded (BUG-68) |
 | 2.12 | Email login | Log in as C1 | Client dashboard | EMU | PASS | Owner signed both accounts in with email and password on the emulators (2026-12-01) |
-| 2.13 | Wrong password | Wrong password for C1 | Error mentions "Forgot password"; no crash | EMU | BLOCKED | Needs owner to type a password or pick an account |
+| 2.13 | Wrong password | Wrong password for C1 | Error mentions "Forgot password"; no crash | EMU | PASS | Owner: "Incorrect email or password. If you haven't signed in since the app update, tap Forgot password…"; stays on Sign in, then signs in with the right one |
 | 2.14 | Unknown email | Log in with an unused email | Clear error message | EMU | BLOCKED | Needs owner to type a password or pick an account |
 | 2.15 | Google sign-in, new user | Google account with no profile | Role picker, phone and optional CNIC; then the dashboard | EMU | BLOCKED | User signs in; Needs owner to type a password or pick an account |
 | 2.16 | Google sign-in, existing user | Google account that has a profile | Straight to dashboard | EMU | BLOCKED | Needs owner to type a password or pick an account |
@@ -113,7 +113,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 4.09 | Admin list | Admin views pending mechanics | M2 listed with shop, city, email, phone, CNIC, license | EMU | PASS | Shop, email, phone, CNIC number and both photos shown. Empty "License:" line removed |
 | 4.10 | Admin approves | Approve M2 | Snackbar; M2 leaves the list | EMU | PASS | Leaves the list, snackbar shown; a confirmation now comes first (BUG-87) |
 | 4.11 | Approval push | After 4.10 | M2 gets "🎉 Account Approved" | EMU | PASS | Arrived in about 2 s in the background; tap opens the dashboard |
-| 4.12 | Approved mechanic gets jobs | M2 opens the dashboard | Sees nearby open jobs; listed on Explore | EMU | FAIL | BUG-38: is_available=false after sign-up, so 0 jobs; correct once set available (SQL) |
+| 4.12 | Approved mechanic gets jobs | M2 opens the dashboard | Sees nearby open jobs; listed on Explore | EMU | PASS | Failed on the first run (BUG-38). Re-test with a newly approved mechanic: available straight after approval, push in seconds, job on the dashboard within about 15 s, gone after cancelling; listed first and Online on Explore |
 | 4.13 | Admin rejects | Reject a pending mechanic | "Account Not Approved" push; still no jobs | EMU | PASS | Alert arrived; the dashboard said "No available jobs" (BUG-86), fixed |
 | 4.14 | Non-admin can't use admin RPC | Client calls `set_mechanic_approval` | Refused: "admins only" | SQL | PASS | Refused: admins only |
 
@@ -192,7 +192,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 8.08 | Location picked on map | Move the pin | Request saved at the pin's coordinates | EMU | PASS | BUG-36: coordinates right, address stale · failed on the first run, passed on the re-test |
 | 8.09 | Cargo / towing | Cargo request with a distance | needs_cargo and the distance are saved; mechanic sees them | EMU | PASS | BUG-32 · failed on the first run, passed on the re-test |
 | 8.10 | Direct request | Book M1 from the workshop page | Only M1 sees it, at any distance | EMU | PASS | target_mechanic_id set; mechanic sees it |
-| 8.11 | Direct request, others blind | M2 (approved, nearby) | Doesn't see M1's direct request | EMU | BLOCKED | Needs a second approved mechanic nearby |
+| 8.11 | Direct request, others blind | M2 (approved, nearby) | Doesn't see M1's direct request | EMU | PASS | Second approved mechanic at the same place: no push, no card. The read rule also limits direct requests to the target |
 | 8.12 | Scheduled time | Pick a future time, if the UI offers it | Saved; shown to the mechanic | EMU | SKIP | The UI offers no scheduling (field exists in code only) |
 | 8.13 | Double-tap submit | Tap Submit twice quickly | Only one request created | EMU | PASS | Double tap created one request |
 | 8.14 | Active request screen | After submitting | "Waiting for a mechanic to accept" | EMU | PASS | '🔍 Waiting for a mechanic to accept' (only via the Home picker; after submit the app returns to Home) |
@@ -494,7 +494,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | BUG-35 | 8.04 | Major | The mechanic never sees the photos the client attaches: they upload fine, but no mechanic screen (job card or active job) reads request.images | Photos shown on the job card or a details view, and on the active job | Fixed, re-tested 2 Dec 2026 |
 | BUG-36 | 8.08 | Major | Moving the pin on the request map saves the new coordinates but keeps the old address text (pin 0.9 km away, address still the GPS one), so the mechanic reads a wrong address | Address updates when the pin moves | Fixed, re-tested 2 Dec 2026 |
 | BUG-37 | 8.16 | Minor | Submitting a request offline shows the raw error 'Error: ClientException with SocketException: Failed host lookup: ...supabase.co ... /rest/v1/service_requests' (form content is kept, nothing half-saved) | 'No internet connection. Try again.' | Fixed, re-tested 2 Dec 2026 |
-| BUG-38 | 4.12 | Major | A newly approved mechanic gets no jobs: sign-up saves is_available=false (register_screen.dart:198) and approval doesn't switch it on. The dashboard only says 'No available jobs' until they find the Available toggle in the profile | Approval makes the mechanic available, or the dashboard says 'You are offline' | Fixed on the server; re-test with a real approval |
+| BUG-38 | 4.12 | Major | A newly approved mechanic gets no jobs: sign-up saves is_available=false (register_screen.dart:198) and approval doesn't switch it on. The dashboard only says 'No available jobs' until they find the Available toggle in the profile | Approval makes the mechanic available, or the dashboard says 'You are offline' | Fixed and re-tested with a real approval |
 | BUG-39 | 5.22 | Major | Any signed-in user can read every user's email, phone, address, total_spent and total_earnings through the API (profiles policy is 'using (true)'). CNIC, licence and DOB are protected | Others see only public mechanic fields; contact details only between the two sides of a job | Fixed on the server, checked with security_check.sql |
 | BUG-40 | 11.11 | Cosmetic | CANCELLED label is green in the client's request list | Red or grey | Fixed, re-tested 2 Dec 2026 |
 | BUG-41 | 14.07 | Major | Chat opens at the oldest message and doesn't scroll to new ones: after sending a photo, or receiving any message, the newest message is below the screen | Opens at the newest message and follows new ones | Fixed, re-tested 2 Dec 2026 |
