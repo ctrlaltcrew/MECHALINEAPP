@@ -39,13 +39,13 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | 13 Cancellation | 9 | 9 | 0 | 0 | 0 |
 | 14 Chat | 20 | 18 | 0 | 2 | 0 |
 | 15 Push notifications | 22 | 22 | 0 | 0 | 0 |
-| 16 History, earnings & bookings | 11 | 9 | 0 | 1 | 1 |
+| 16 History, earnings & bookings | 11 | 10 | 0 | 0 | 1 |
 | 17 Security & data rules | 18 | 18 | 0 | 0 | 0 |
 | 18 Network, lifecycle & permissions | 16 | 13 | 0 | 1 | 2 |
 | 19 UI & visual quality | 20 | 16 | 4 | 0 | 0 |
 | 20 Input validation & edge cases | 14 | 12 | 0 | 2 | 0 |
 | 21 Performance | 7 | 5 | 1 | 1 | 0 |
-| **Total** | **308** | 283 | 8 | 12 | 5 |
+| **Total** | **308** | 284 | 8 | 11 | 5 |
 
 First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The 8 cases still marked FAIL wait for a re-test, some of them needing a new mechanic sign-up; their bugs say what is missing.
 
@@ -346,7 +346,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 16.08 | Imported history | Imported user's old jobs | Old requests, payments and reviews visible | DEV | PASS | Needs an imported account; Imported 'car kharaab' (Jul 28) opens with its Rs 250 fare and note; cancelled July job listed; July chat readable. No imported payments or reviews exist to check |
 | 16.09 | Spending breakdown | Client profile spending | Today, month and total correct | EMU | PASS | Today/7d/30d Rs 2200 correct; shows 'Rs 2200.00' (decimals, unlike elsewhere) |
 | 16.10 | Active count | Client dashboard counter | Counts pending, accepted, on the way, arrived, in progress | EMU | PASS | Profile shows 1 active (old July job, accepted) |
-| 16.11 | Empty states | New account with no history | Friendly empty messages, no errors | EMU | BLOCKED | Needs owner to type a password or pick an account |
+| 16.11 | Empty states | New account with no history | Friendly empty messages, no errors | EMU | PASS | New client: bookings, payments, chats, Rs 0 totals. New mechanic: jobs, active job, chats, history, profile. All have friendly messages |
 
 ## 17. Security & data rules
 | ID | Test | Steps | Expected | Where | Result | Notes |
