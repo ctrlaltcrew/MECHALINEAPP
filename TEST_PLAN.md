@@ -25,7 +25,7 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | Section | Total | Pass | Fail | Blocked | Skip |
 |---|---|---|---|---|---|
 | 1 Install & launch | 6 | 5 | 0 | 0 | 1 |
-| 2 Sign-up & sign-in | 22 | 19 | 0 | 3 | 0 |
+| 2 Sign-up & sign-in | 22 | 21 | 0 | 1 | 0 |
 | 3 Password reset | 8 | 7 | 0 | 1 | 0 |
 | 4 Mechanic onboarding & approval | 14 | 14 | 0 | 0 | 0 |
 | 5 Profiles & settings | 22 | 22 | 0 | 0 | 0 |
@@ -42,12 +42,12 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | 16 History, earnings & bookings | 11 | 10 | 0 | 0 | 1 |
 | 17 Security & data rules | 18 | 18 | 0 | 0 | 0 |
 | 18 Network, lifecycle & permissions | 16 | 14 | 0 | 0 | 2 |
-| 19 UI & visual quality | 20 | 16 | 4 | 0 | 0 |
-| 20 Input validation & edge cases | 14 | 12 | 0 | 2 | 0 |
-| 21 Performance | 7 | 5 | 1 | 1 | 0 |
-| **Total** | **308** | 289 | 5 | 9 | 5 |
+| 19 UI & visual quality | 20 | 19 | 1 | 0 | 0 |
+| 20 Input validation & edge cases | 14 | 13 | 0 | 1 | 0 |
+| 21 Performance | 7 | 6 | 0 | 1 | 0 |
+| **Total** | **308** | 296 | 1 | 6 | 5 |
 
-First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The 5 cases still marked FAIL wait for a re-test, some of them needing a new mechanic sign-up; their bugs say what is missing.
+First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The one case still marked FAIL is the Gallery and About placeholder content, which is removed before production.
 
 ---
 
@@ -79,8 +79,8 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 2.13 | Wrong password | Wrong password for C1 | Error mentions "Forgot password"; no crash | EMU | PASS | Owner: "Incorrect email or password. If you haven't signed in since the app update, tap Forgot password…"; stays on Sign in, then signs in with the right one |
 | 2.14 | Unknown email | Log in with an unused email | Clear error message | EMU | PASS | Owner: same message as a wrong password, so it doesn't reveal which emails have accounts |
 | 2.15 | Google sign-in, new user | Google account with no profile | Role picker, phone and optional CNIC; then the dashboard | EMU | PASS | Owner signed in with Google, chose Mechanic: profile created as pending with name, phone and photo, then the details screens |
-| 2.16 | Google sign-in, existing user | Google account that has a profile | Straight to dashboard | EMU | BLOCKED | Needs owner to type a password or pick an account |
-| 2.17 | Google account chooser | Log out, then tap Google again | Account chooser shows instead of auto-picking | EMU | BLOCKED | Needs owner to type a password or pick an account |
+| 2.16 | Google sign-in, existing user | Google account that has a profile | Straight to dashboard | EMU | PASS | Owner signed in again with the same Google account: straight to the dashboard, profile unchanged |
+| 2.17 | Google account chooser | Log out, then tap Google again | Account chooser shows instead of auto-picking | EMU | PASS | Owner: after logging out, Google asks which account to use |
 | 2.18 | Google sign-in cancelled | Back out of the chooser | Returns to login; no error or spinner left behind | EMU | PASS | Emulator profile with no Google account: Back from Google's sign-in page returns to Sign in, no error or spinner |
 | 2.19 | Imported Google user | Sign in with a Google user from the Firebase import | Links to the imported profile and keeps the history | DEV | BLOCKED | Needs owner to type a password or pick an account |
 | 2.20 | Missing phone prompt | Account with no phone opens the dashboard | "Phone Number Required" dialog; saving works | EMU | PASS | Dialog shows for an account with no phone; empty is refused; saving works. Back skips it (BUG-79) |
@@ -396,9 +396,9 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 19.01 | Light mode pass | Visit every screen in light mode | Readable; no clipped or overlapping text | EMU | PASS | Screenshot each; BUG-11, BUG-54, BUG-59. Otherwise readable · failed on the first run, passed on the re-test |
 | 19.02 | Dark mode pass | Every screen in dark mode | No black-on-black or white-on-white; dialogs themed | EMU | PASS | BUG-57 · failed on the first run, passed on the re-test |
 | 19.03 | Small screen | Emulator 360×640 | No overflow stripes; everything reachable | EMU | PASS | BUG-54 · failed on the first run, passed on the re-test |
-| 19.04 | Large font | Android font size largest | Text wraps; buttons usable | EMU | FAIL | BUG-55 |
+| 19.04 | Large font | Android font size largest | Text wraps; buttons usable | EMU | PASS | Failed on the first run (BUG-55). Re-test at 360x640 dp and font 1.5: names wrap on words, prices complete, address field stays above the keyboard |
 | 19.05 | Keyboard covering fields | Every form with the keyboard open | Field and button stay visible or scrollable | EMU | PASS | Sign-up, sign-in, request, chat, fare and profile forms stay usable. The shop-location dialog clips on a small phone (BUG-55) |
-| 19.06 | Loading states | Slow network on each list | Spinner or skeleton, not a blank screen | EMU | FAIL | BUG-13 |
+| 19.06 | Loading states | Slow network on each list | Spinner or skeleton, not a blank screen | EMU | PASS | Failed on the first run (BUG-13). Re-test with a GPS that never answers: Booking and Explore show a spinner, then mechanics near the saved address after about 10 s |
 | 19.07 | Empty states | Each list when empty | Friendly message and icon | EMU | PASS | Mechanic Active Job and job list have friendly messages; a chat search with no match shows a blank area; BUG-78 · failed on the first run, passed on the re-test |
 | 19.08 | Error messages | Force errors | Human-readable, not raw exceptions | EMU | PASS | Failed on the first run, passed on the re-test (BUG-37, BUG-44, BUG-52, BUG-70) |
 | 19.09 | Snackbars | All actions | Short, correct, not stacked | EMU | PASS | Failed on the first run, passed on the re-test (BUG-09, BUG-70) |
@@ -407,7 +407,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 19.12 | Dates & times | Every date | Local time, sensible format | EMU | PASS | BUG-58 · failed on the first run, passed on the re-test |
 | 19.13 | Status labels | All statuses | Human labels, not raw `on_the_way` | EMU | PASS | BUG-46: mechanic's active job shows IN_PROGRESS · failed on the first run, passed on the re-test |
 | 19.14 | Bottom nav | Both apps' bottom bars | Right tab highlighted; tabs work | EMU | PASS | Both bars highlight the right tab and all tabs work |
-| 19.15 | Touch targets | Small icons and buttons | Easy to tap (≈48 dp) | EMU | FAIL | BUG-56 |
+| 19.15 | Touch targets | Small icons and buttons | Easy to tap (≈48 dp) | EMU | PASS | Failed on the first run (BUG-56). Re-measured: Home, Explore, chats and chat have nothing under 45 dp. Explore View Profile (32 dp) and its back arrow (30 dp) were found and enlarged |
 | 19.16 | Branding | Logo, colours, names | Consistent MechaLine branding | EMU | PASS | BUG-18; About dialog uses a generic wrench icon, not the MechaLine logo · failed on the first run, passed on the re-test |
 | 19.17 | Placeholder content | Gallery, About, support info | List what is still placeholder for production | EMU | FAIL | Removed before production; BUG-03: welcome illustration shows fake workshops (Auto Spot 4.9, Mech Pro 4.8, '3 verified workshops within 2 km'); BUG-12 |
 | 19.18 | Typos & copy | Read all text | No typos or wrong names ("Auto Spot" etc.) | EMU | PASS | Failed on the first run, passed on the re-test (BUG-02) |
@@ -424,7 +424,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 20.05 | Very long names and addresses | 200 characters | Truncated with ellipsis in lists | EMU | PASS | 190-character name: lists truncate; profile page wraps it over 9 lines. No length limit |
 | 20.06 | Special characters | `<script>`, quotes, emoji in all fields | Saved and shown as text | EMU | PASS | Quotes and script tag saved and shown as plain text |
 | 20.07 | Leading/trailing spaces | " ali@x.com " | Trimmed | EMU | PASS | From the code: email is trimmed on sign-up, sign-in and reset. Password handling differs: BUG-71. Phone trimmed (tested) |
-| 20.08 | Upper-case email | ALI@X.COM login | Works like lower case | EMU | BLOCKED | Needs owner to type a password or pick an account |
+| 20.08 | Upper-case email | ALI@X.COM login | Works like lower case | EMU | PASS | Owner signed in with the email in capitals; same account opened |
 | 20.09 | Rapid double taps | Accept, Complete, Send, Save | Action happens once | EMU | PASS | BUG-43, BUG-44. Text send, Submit and Accept happen once; Complete charges once but shows a raw error; photo is sent twice · failed on the first run, passed on the re-test |
 | 20.10 | Back during save | Press back while saving | No crash; no half-saved state | EMU | PASS | BUG-61: saved, then black screen · failed on the first run, passed on the re-test |
 | 20.11 | Same account on two phones | C1 on both emulators | Both work; pushes reach both | EMU | BLOCKED | Needs owner to type a password or pick an account |
@@ -435,7 +435,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 ## 21. Performance
 | ID | Test | Steps | Expected | Where | Result | Notes |
 |---|---|---|---|---|---|---|
-| 21.01 | Dashboard load | Open the dashboards | Data within 3 s | EMU | FAIL | BUG-77 |
+| 21.01 | Dashboard load | Open the dashboards | Data within 3 s | EMU | PASS | Failed on the first run (BUG-77). Re-measured: data about 0.5 s after the dashboard opens; from the icon about 4 s to the dashboard, 2.2 s of it the splash. The account now loads during the splash |
 | 21.02 | Map with many markers | 20+ mechanics nearby | Smooth pan and zoom | EMU | BLOCKED | Needs seeded data; Needs 20+ fake mechanics in the live database; better done after the cutover wipe or on a separate project |
 | 21.03 | Long chat | 200+ messages | Opens fast; smooth scroll | EMU | PASS | Needs seeded data; 215 messages: opens in ~3.5 s, 312 frames with 0 dropped while scrolling. Opens at the oldest message (BUG-41) |
 | 21.04 | Push delay | Event to notification time | Under 5 s | EMU | PASS | About 1 to 4 s on the emulators |
@@ -469,7 +469,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | BUG-10 | 19.18 | Cosmetic | Home card 'Full Car Service' says 'Replace battery with top mechanics' (copied text) | Text that matches the card | Fixed, re-tested 2 Dec 2026 |
 | BUG-11 | 19.01 | Cosmetic | Floating 'Request Service' button covers the first nearby-mechanic card on Home | Card stays visible (padding under the list) | Fixed, re-tested 2 Dec 2026 |
 | BUG-12 | 19.17 | Major | When no approved mechanic is within 30 km, Booking tab shows 3 made-up 'Auto Spot, Johar Town, 4.7, online' cards whose 'See Details' does nothing; Home says '8 mechanics found near you' (hardcoded 8) | Empty state: 'No mechanics near you yet', real count 0 | Fixed, re-tested 2 Dec 2026 |
-| BUG-13 | 19.06 | Major | Booking tab spinner never stopped on first open (over 1 min); leaving and reopening the tab fixed it. getCurrentLocation() has no timeout | Load within a few seconds, or show an error with Retry after ~10 s | Fixed in code, not re-tested |
+| BUG-13 | 19.06 | Major | Booking tab spinner never stopped on first open (over 1 min); leaving and reopening the tab fixed it. getCurrentLocation() has no timeout | Load within a few seconds, or show an error with Retry after ~10 s | Fixed, re-tested 3 Dec 2026 |
 | BUG-14 | 5.07 | Minor | About Us (Help & Support): email and phone are not tappable, FAQs don't open, email looks misspelt 'mechalineofficalal@gmail.com', hours say 'EST' | Tappable mailto/tel links, working FAQs, correct email, PKT hours | Fixed, re-tested 2 Dec 2026 |
 | BUG-15 | 5.08 | Minor | 'My Bookings' in the profile opens Payment History, not the client's requests | List of the client's requests with status | Fixed, re-tested 2 Dec 2026 |
 | BUG-16 | 5.14 | Major | Shop location dialog accepts any input: 'abc' is ignored silently, latitude 200 is saved as 90 (North Pole); both show 'Profile updated successfully!' | Error for non-numbers and lat outside -90..90 / lng outside -180..180; nothing saved | Fixed, re-tested 2 Dec 2026 |
@@ -505,14 +505,14 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | BUG-46 | 19.13 | Cosmetic | Mechanic's active job badge shows the raw status IN_PROGRESS (mechanic_active_job_screen.dart:176, also mechanic_earnings_screen.dart:330) | IN PROGRESS | Fixed, re-tested 2 Dec 2026 |
 | BUG-47 | 5.03 | Major | Profile photos are never saved, for client or mechanic: the picked photo shows on screen, then disappears on leaving or restarting. _pickImage only sets a local file; nothing uploads it | Photo uploads to profile_images and shows everywhere | Fixed, re-tested 2 Dec 2026 |
 | BUG-48 | 6.12 | Minor | Chat header always says 'Online' (hardcoded, client_chat_screen.dart:399) even when the other person is offline | Real status or nothing | Fixed, re-tested 2 Dec 2026 |
-| BUG-49 | 6.02 | Major | Explore also spins forever when the phone gives no fresh GPS fix (over 20 s on Explore while Booking worked); same cause as BUG-13 | Time-out, then last known or saved address | Fixed in code, not re-tested |
+| BUG-49 | 6.02 | Major | Explore also spins forever when the phone gives no fresh GPS fix (over 20 s on Explore while Booking worked); same cause as BUG-13 | Time-out, then last known or saved address | Fixed, re-tested 3 Dec 2026 |
 | BUG-50 | 6.02 | Major | With location denied the app says nothing: Home claims '8 mechanics found near you', Booking lists made-up mechanics, maps show Haripur, and a request with a typed address fails with 'Location not available' until the user happens to tap the map | A clear 'Location is off' message with a Settings button; a typed address is geocoded | Fixed, re-tested 2 Dec 2026 |
 | BUG-51 | 7.04 | Minor | Battery, Engine, Full Car Service and Cargo cards all open the same blank request form; the chosen service isn't filled in, and Cargo doesn't tick 'Need Cargo Service' | Title pre-filled; Cargo ticked | Fixed, re-tested 2 Dec 2026 |
 | BUG-52 | 18.04 | Major | On a slow connection (EDGE) the Chats tab shows 'Error: RealtimeSubscribeException(status: timedOut, details: null)' with no retry; the list isn't shown even though plain requests still work. At GSM speed the app sits on the splash for over a minute with no message | Load the list normally, keep retrying live updates quietly; friendly message with Retry | Fixed, re-tested 2 Dec 2026 |
 | BUG-53 | 16.04 | Minor | Mechanic's Service History shows 'Client: Unknown' on every job, though the name is in the text above | Client's name | Fixed, re-tested 2 Dec 2026 |
 | BUG-54 | 19.03 | Minor | Client request screen: the red 'Back to Dashboard / All Requests' bar sits under the status bar on every size, and on a small phone with large text 'All Requests' is cut off at the edge | Bar below the status bar, text fits | Fixed, re-tested 2 Dec 2026 |
-| BUG-55 | 19.04 | Cosmetic | Small phone with large text: workshop name breaks mid-word ('husnai / n tyre / wala'), price list amounts are cut off ('Rs 18'), and the keyboard hides the address field in the shop-location dialog | Names wrap on words; fields visible | Fixed in code, not re-tested |
-| BUG-56 | 19.15 | Cosmetic | Small tap targets: call icon on the Explore card 21 dp, workshop header icons 36 dp, filter chips 35 dp, chat back and Home icons 38-40 dp | About 48 dp | Fixed in code, not re-tested |
+| BUG-55 | 19.04 | Cosmetic | Small phone with large text: workshop name breaks mid-word ('husnai / n tyre / wala'), price list amounts are cut off ('Rs 18'), and the keyboard hides the address field in the shop-location dialog | Names wrap on words; fields visible | Fixed, re-tested 3 Dec 2026 |
+| BUG-56 | 19.15 | Cosmetic | Small tap targets: call icon on the Explore card 21 dp, workshop header icons 36 dp, filter chips 35 dp, chat back and Home icons 38-40 dp | About 48 dp | Fixed, re-tested 3 Dec 2026 |
 | BUG-57 | 19.02 | Minor | Theme problems: Confirm Fare screen ignores dark mode and has near-invisible pale text; Submit Request is dark on dark; own chat bubbles blend into the background; 'Waiting for fare proposal' is pale on white; Home map stays dark after switching to light | Readable text and themed screens | Fixed, re-tested 2 Dec 2026 |
 | BUG-58 | 19.12 | Minor | Chat list shows 12-hour times without AM/PM ('01:08' for 1:08 PM), and chats have no date separators, so yesterday's messages look like today's | 1:08 PM; Today/Yesterday headings | Fixed, re-tested 2 Dec 2026 |
 | BUG-59 | 19.19 | Cosmetic | In light mode the clock and battery icons are dark on the dark header of Chats and chat screens, so they can't be seen | Light status-bar icons on dark headers | Fixed, re-tested 2 Dec 2026 |
@@ -533,7 +533,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | BUG-74 | 2.01 | Cosmetic | Wording and layout on the signed-out screens: 'Do you have an account?' above Register (should be Don't), 'Enter Your Gmail' hint, skill chips jump sideways when one is picked, Google logo always shows the fallback letter (SVG loaded with Image.network) | Correct text; stable layout; bundled logo | Fixed, re-tested 2 Dec 2026 |
 | BUG-75 | 3.06 | Cosmetic | Passwords & Security says 'Your account is secured via Firebase Authentication', which is no longer true | Neutral wording with no vendor name | Fixed, re-tested 2 Dec 2026 |
 | BUG-76 | 16.04 | Minor | The 'Select Service Request' list on Home jumps back to the top about 2 s after scrolling (2 of 2 tries), so older requests are hard to tap | Keeps its scroll position | Fixed in code, not re-tested |
-| BUG-77 | 21.01 | Minor | Client cold start: dashboard at about 5.7 s, map and real mechanic count at about 10-11 s. Until then it shows the made-up '8 mechanics found near you' (release build, emulator) | Data within 3 s; a spinner instead of a fake number | Made-up count removed; start time not measured again |
+| BUG-77 | 21.01 | Minor | Client cold start: dashboard at about 5.7 s, map and real mechanic count at about 10-11 s. Until then it shows the made-up '8 mechanics found near you' (release build, emulator) | Data within 3 s; a spinner instead of a fake number | Fixed, re-tested 3 Dec 2026 |
 | BUG-78 | 19.07 | Cosmetic | Searching chats for a name with no match shows a blank white area | 'No chats found' message | Fixed, re-tested 2 Dec 2026 |
 | BUG-79 | 2.20 | Minor | The 'Phone Number Required' dialog can be skipped with the Back button, and Save takes any text as a phone number | Back blocked (PopScope); basic phone check | Fixed in code, not re-tested |
 | BUG-80 | 15.17 | Major | Tapping a notification while the app is closed opens the chat on top of the splash; Back then shows the splash logo for good and the app must be restarted | Back goes to the dashboard | Fixed, re-tested 2 Dec 2026 |

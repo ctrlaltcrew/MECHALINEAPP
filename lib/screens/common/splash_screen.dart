@@ -48,6 +48,7 @@ class _SplashScreenState extends State<SplashScreen>
       ),
     );
 
+    _startLoading();
     _progressController.forward();
 
     _progressController.addStatusListener((status) {
@@ -58,13 +59,20 @@ class _SplashScreenState extends State<SplashScreen>
   }
 
   bool _offline = false;
+  late Future<String?> _userType;
+
+  /// Starts during the animation, so nobody waits for both.
+  void _startLoading() {
+    _userType = Provider.of<AuthProvider>(context, listen: false).getUserType();
+    _userType.ignore(); // navigateToNextScreen handles the error
+  }
 
   Future<void> navigateToNextScreen() async {
     final auth = Provider.of<AuthProvider>(context, listen: false);
     Widget next = const OnboardingScreen();
     if (auth.isAuthenticated) {
       try {
-        next = homeScreen(await auth.getUserType()) ?? next;
+        next = homeScreen(await _userType) ?? next;
       } catch (e) {
         // Still signed in, only the profile didn't load: never show sign-in.
         debugPrint('Splash: profile not loaded: $e');
@@ -95,6 +103,7 @@ class _SplashScreenState extends State<SplashScreen>
       body: _offline
           ? LoadError(TimeoutException('profile'), onRetry: () {
               setState(() => _offline = false);
+              _startLoading();
               navigateToNextScreen();
             })
           : SafeArea(

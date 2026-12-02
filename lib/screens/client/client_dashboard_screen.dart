@@ -1189,8 +1189,9 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                           // Row 1: Back/Cancel Button + Shop Name + Location + Online Tag
                           Row(
                             children: [
-                              InkWell(
-                                onTap: () {
+                              IconButton(
+                                tooltip: 'Back to the list',
+                                onPressed: () {
                                   setState(() {
                                     _selectedMechanic = null;
                                     _polylines.clear();
@@ -1198,22 +1199,17 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                                     _routeDurationMin = null;
                                   });
                                 },
-                                borderRadius: BorderRadius.circular(20),
-                                child: Container(
-                                  padding: const EdgeInsets.all(6),
-                                  decoration: BoxDecoration(
-                                    color: isDarkMode
-                                        ? Colors.white12
-                                        : const Color(0xFFF2F2F7),
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: Icon(
-                                    Icons.arrow_back,
-                                    size: 18,
-                                    color: isDarkMode
-                                        ? Colors.white
-                                        : Colors.black87,
-                                  ),
+                                style: IconButton.styleFrom(
+                                  backgroundColor: isDarkMode
+                                      ? Colors.white12
+                                      : const Color(0xFFF2F2F7),
+                                ),
+                                icon: Icon(
+                                  Icons.arrow_back,
+                                  size: 18,
+                                  color: isDarkMode
+                                      ? Colors.white
+                                      : Colors.black87,
                                 ),
                               ),
                               const SizedBox(width: 10),
@@ -1522,7 +1518,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                 left: 0,
                 right: 0,
                 child: SizedBox(
-                  height: 235,
+                  height: 251,
                   child: ListView.separated(
                     controller: _horizontalExploreScrollController,
                     scrollDirection: Axis.horizontal,
@@ -1786,7 +1782,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                     // Row 5: View Profile Button
                     SizedBox(
                       width: double.infinity,
-                      height: 32,
+                      height: 48,
                       child: ElevatedButton(
                         onPressed: () {
                           if (mechanic != null) {

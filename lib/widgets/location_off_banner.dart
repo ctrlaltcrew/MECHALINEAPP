@@ -21,7 +21,7 @@ class LocationOffBanner extends StatelessWidget {
                   Icon(Icons.location_off, color: Colors.orange[900]),
                   const SizedBox(width: 10),
                   Expanded(
-                      child: Text('Location is off. Turn it on to see mechanics near you.',
+                      child: Text('Can\'t find your location. Check that it\'s on to see mechanics near you.',
                           style: TextStyle(color: Colors.orange[900], fontSize: 13))),
                   TextButton(
                       onPressed: openAppSettings,
