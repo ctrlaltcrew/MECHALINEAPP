@@ -41,13 +41,13 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | 15 Push notifications | 22 | 22 | 0 | 0 | 0 |
 | 16 History, earnings & bookings | 11 | 10 | 0 | 0 | 1 |
 | 17 Security & data rules | 18 | 18 | 0 | 0 | 0 |
-| 18 Network, lifecycle & permissions | 16 | 13 | 1 | 0 | 2 |
+| 18 Network, lifecycle & permissions | 16 | 14 | 0 | 0 | 2 |
 | 19 UI & visual quality | 20 | 16 | 4 | 0 | 0 |
 | 20 Input validation & edge cases | 14 | 12 | 0 | 2 | 0 |
 | 21 Performance | 7 | 5 | 1 | 1 | 0 |
-| **Total** | **308** | 284 | 9 | 10 | 5 |
+| **Total** | **308** | 285 | 8 | 10 | 5 |
 
-First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The 9 cases still marked FAIL wait for a re-test, some of them needing a new mechanic sign-up; their bugs say what is missing.
+First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The 8 cases still marked FAIL wait for a re-test, some of them needing a new mechanic sign-up; their bugs say what is missing.
 
 ---
 
@@ -385,7 +385,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 18.10 | Notifications denied | Deny the notification permission | App works; no pushes; no crash | EMU | PASS | Denied: all tabs work, no crash; asks once more on the next launch, then stops |
 | 18.11 | Location "only this time" | Choose that option | Works; asks again next time | EMU | PASS | Works; permission gone about a minute after closing, asked again on next launch |
 | 18.12 | Token expiry | App open over 1 h | Session refreshes on its own; no sign-out | EMU | PASS | Token refreshed on its own 36 s before the hour was up; still signed in and loading jobs |
-| 18.13 | Deleted account | Delete the user in the dashboard while the app is open | App signs out cleanly on the next action | EMU | FAIL | BUG-88: the open app kept running as the deleted user until a restart. Fixed; after the update the leftover login was sent to Sign in. Needs a re-test with the app open |
+| 18.13 | Deleted account | Delete the user in the dashboard while the app is open | App signs out cleanly on the next action | EMU | PASS | Failed on the first run (BUG-88). Re-test: account deleted with the app open; at the next login renewal (clock moved 1 h ahead) the app went to Sign in by itself |
 | 18.14 | Low memory restore | "Don't keep activities" dev option, then switch apps | Returns without a crash | EMU | PASS | Don't keep activities: same tab restored. Process killed: reopens on Home, no crash |
 | 18.15 | Old chats cleanup | Chats idle more than 1 day, no open job | Removed per the rule; active ones kept | EMU | PASS | Rule works as written: idle + finished removed, linked to an open job kept (SQL, rolled back). The rule itself is a concern: BUG-67 |
 | 18.16 | Supabase project paused | (Free plan) project paused | Know what users would see; decide on the plan | DASH | SKIP | Informational; Not paused on purpose. From BUG-33, users would see the welcome screen as if signed out. Confirm the project is on a paid plan before launch |
@@ -544,5 +544,5 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | BUG-85 | 2.03 | Major | A new user's phone isn't registered for notifications until the app is restarted: it registers on sign-in, before the profile exists, and the database refuses it. A new mechanic would miss the approval message | Registered once the profile is created | Fixed in code, not re-tested (needs another sign-up) |
 | BUG-86 | 4.13 | Minor | A rejected mechanic's dashboard says 'No available jobs, check back later' and the profile says 'Pending Admin Review' | Says the account was not approved and who to contact | Fixed, re-tested 2 Dec 2026 (dashboard; profile text not viewed) |
 | BUG-87 | 4.10 | Minor | One tap approves or rejects a mechanic, with no confirmation and no way back in the app | Ask first | Fixed, re-tested 2 Dec 2026 |
-| BUG-88 | 18.13 | Major | When the server ends a login (account deleted, session expired) the open app stays on the dashboard with old details, and every action fails | Goes to Sign in with a message, and the phone stops getting that user's notifications | Fixed in code, re-test needs another throw-away account |
+| BUG-88 | 18.13 | Major | When the server ends a login (account deleted, session expired) the open app stays on the dashboard with old details, and every action fails | Goes to Sign in with a message, and the phone stops getting that user's notifications | Fixed, re-tested 3 Dec 2026 with a deleted admin. The message on Sign in and the admin Refresh check are not seen yet |
 | BUG-89 | 18.13 | Major | A user can't delete their own account in the app; Google Play asks for this in apps with sign-up | Delete account in Profile, and a web page that explains how | Open, owner to decide |

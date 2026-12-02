@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/screens/auth/onboarding_screen.dart';
 import 'package:mechaline/services/db.dart';
+import 'package:mechaline/services/profile_data.dart';
 import 'package:mechaline/utils/constants.dart';
 import 'package:mechaline/utils/ui_helpers.dart';
 
@@ -20,6 +21,7 @@ class _AdminApprovalsScreenState extends State<AdminApprovalsScreen> {
   late Future<List<Map<String, dynamic>>> _pending = _load();
 
   Future<List<Map<String, dynamic>>> _load() async {
+    fetchProfile(requireUid()).ignore(); // signs out if this account was deleted
     final res = await db
         .from('profiles')
         .select('id, name, phone, shop_name, city, address, kyc_completed, created_at, '
