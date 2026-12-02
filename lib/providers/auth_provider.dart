@@ -92,6 +92,13 @@ class AuthProvider extends ChangeNotifier {
     return _userProfile;
   }
 
+  /// The sign-in event comes before the profile exists, and a phone can only be
+  /// registered for a user with a profile: do it here for new users.
+  Future<void> _createProfile(Map<String, dynamic> row) async {
+    await db.from('profiles').insert(row);
+    NotificationService().registerDevice();
+  }
+
   /// REGISTER
   Future<bool> register({
     required String name,
@@ -108,7 +115,7 @@ class AuthProvider extends ChangeNotifier {
       if (user == null || res.session == null) {
         throw const AuthException('Sign-up needs email confirmation; turn it off in Supabase.');
       }
-      await db.from('profiles').insert({
+      await _createProfile({
         'id': user.id, 'name': name, 'phone': phone, 'user_type': userType,
       });
       await _loadOwnProfile();
@@ -133,7 +140,7 @@ class AuthProvider extends ChangeNotifier {
 
       // Accounts without a profile (or role) default to client, as before.
       if (await _loadOwnProfile() == null) {
-        await db.from('profiles').insert({
+        await _createProfile({
           'id': user.id,
           'name': displayName ?? 'User', 'phone': '', 'user_type': 'client',
         });
@@ -360,7 +367,7 @@ class AuthProvider extends ChangeNotifier {
       }
 
       // The database forces new mechanics to 'pending' (bug #1).
-      await db.from('profiles').insert({
+      await _createProfile({
         'id': user.id,
         'name': displayName ?? '',
         'phone': phone ?? '',

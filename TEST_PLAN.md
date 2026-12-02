@@ -25,7 +25,7 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | Section | Total | Pass | Fail | Blocked | Skip |
 |---|---|---|---|---|---|
 | 1 Install & launch | 6 | 5 | 0 | 0 | 1 |
-| 2 Sign-up & sign-in | 22 | 13 | 0 | 9 | 0 |
+| 2 Sign-up & sign-in | 22 | 14 | 0 | 8 | 0 |
 | 3 Password reset | 8 | 6 | 0 | 2 | 0 |
 | 4 Mechanic onboarding & approval | 14 | 5 | 4 | 5 | 0 |
 | 5 Profiles & settings | 22 | 22 | 0 | 0 | 0 |
@@ -45,7 +45,7 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | 19 UI & visual quality | 20 | 16 | 4 | 0 | 0 |
 | 20 Input validation & edge cases | 14 | 12 | 0 | 2 | 0 |
 | 21 Performance | 7 | 5 | 1 | 1 | 0 |
-| **Total** | **308** | 269 | 9 | 25 | 5 |
+| **Total** | **308** | 270 | 9 | 24 | 5 |
 
 First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The 9 cases still marked FAIL wait for a re-test, some of them needing a new mechanic sign-up; their bugs say what is missing.
 
@@ -66,7 +66,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 |---|---|---|---|---|---|---|
 | 2.01 | Onboarding screens | Swipe through onboarding | Pages, buttons and text are right; Sign In and Sign Up work | EMU | PASS | One welcome screen, not several pages; Sign In and Sign Up open the right screens. Typos: BUG-02, BUG-74 |
 | 2.02 | Client email sign-up | Register as client with all fields | Account created; lands on client dashboard | EMU | BLOCKED | Needs owner to type a password or pick an account |
-| 2.03 | Mechanic email sign-up | Register as mechanic (shop, experience, skills, CNIC photos) | Account created; mechanic is `pending` | EMU | BLOCKED | Needs owner to type a password or pick an account |
+| 2.03 | Mechanic email sign-up | Register as mechanic (shop, experience, skills, CNIC photos) | Account created; mechanic is `pending` | EMU | PASS | Owner signed up: profile pending, shop name, location, 3 skills, CNIC number and both photos saved; no jobs shown, not on Explore. Phone not registered for push (BUG-85) |
 | 2.04 | Sign-up: empty fields | Submit an empty form | Each required field shows an error; nothing is sent | EMU | PASS | Each field shows its own error: name, email, phone, password |
 | 2.05 | Sign-up: bad email | Enter `abc@` | Email error | EMU | PASS | 'Please enter a valid email' |
 | 2.06 | Sign-up: short password | Enter a 3-character password | Password error | EMU | PASS | 'Password must be at least 6 characters' |
@@ -93,7 +93,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 3.01 | Request reset from login | Login → Forgot password → email | "Send Reset Link" succeeds with a message | EMU | PASS | Failed on the first run. Re-test: the owner got the code and the dialog asked for it (BUG-70) |
 | 3.02 | Email arrives | Check the inbox | Email from `noreply@mechaline.pk`, with logo and button, not in spam | DEV | PASS | Owner: email arrived and looks right |
 | 3.03 | Link opens the app | Tap the button on the phone | App opens with a "Set a new password" dialog | DEV | PASS | The email now has a code instead of a button (BUG-04). Owner typed it in the app, set a new password and landed on the dashboard |
-| 3.04 | Set new password | Enter a new password | Success; login with the new password works and the old one fails | DEV | BLOCKED | New password saved by the owner; signing in with the new one, and the old one failing, not tried yet |
+| 3.04 | Set new password | Enter a new password | Success; login with the new password works and the old one fails | DEV | BLOCKED | New password saved and used to sign in by the owner; the old one being refused is not confirmed |
 | 3.05 | Link used twice | Tap the same link again | Clear error, not a broken screen | DEV | BLOCKED | Needs owner to type a password or pick an account |
 | 3.06 | Reset from profile | Profile → Passwords & Security → Reset | "Password reset email sent to …" | EMU | PASS | 'Password reset email sent to <client email>'; recovery_sent_at updated |
 | 3.07 | Reset for unknown email | Enter an email with no account | No crash; doesn't reveal whether the account exists | EMU | PASS | No crash and nothing revealed, but only because no message is ever shown (BUG-70) |
@@ -524,7 +524,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | BUG-65 | 12.13 | Minor | 'Request Another Service' in the Service Completed dialog goes to Home instead of opening a new request form (2 of 2 tries); the screen behind it has already closed | Opens the request form | Fixed, re-tested 2 Dec 2026 |
 | BUG-66 | 20.12 | Blocker | A mechanic can fake work and ratings through the API: create a request as their own client, accept it, complete it for any amount and give themselves 5 stars (checked in a rolled-back transaction: earnings +5000, rating 4.0 to 4.5). Nothing checks client_id <> mechanic_id, and any mechanic account can create requests | Refuse requests by non-clients and jobs where client and mechanic are the same person | Fixed on the server, checked with security_check.sql |
 | BUG-67 | 18.15 | Major | Opening Chats deletes every chat idle for over a day unless its latest job is open, for both people. After a finished job the client and mechanic lose the whole conversation, photos included, the next day. The import also stamps old chats with the import time (July chat shows 'Nov 23'), so imported finished chats would go the day after cutover | Keep chats, or keep them for months; don't let one side's app delete them for both | Fixed on the server |
-| BUG-68 | 2.03 | Major | Mechanic sign-up demands CNIC front and back photos, then throws them away: register_screen.dart never uploads or saves them, so the admin has nothing to check the CNIC number against | Photos uploaded to a private bucket and shown to the admin | Fixed (server and app); not re-tested, needs a new sign-up |
+| BUG-68 | 2.03 | Major | Mechanic sign-up demands CNIC front and back photos, then throws them away: register_screen.dart never uploads or saves them, so the admin has nothing to check the CNIC number against | Photos uploaded to a private bucket and shown to the admin | Fixed (server and app); photos saved at a real sign-up on 2 Dec 2026; the admin view is not checked yet |
 | BUG-69 | 4.01 | Minor | The KYC screens can't be reached: nothing opens kyc_onboarding_screen.dart, and it has no Shop Location step. A mechanic who signs up with Google never enters shop, skills, CNIC photos or location | Send Google mechanics through KYC, or delete the screen and collect the fields at sign-up | Fixed in code, not re-tested |
 | BUG-70 | 3.01 | Major | Forgot password on the Sign in screen shows no message at all, success or failure. login_screen.dart:576 uses the closed dialog's context and throws 'Null check operator used on a null value' (2 of 2 logged runs) | 'Password reset email sent' or the error is shown | Fixed, re-tested 2 Dec 2026 |
 | BUG-71 | 2.02 | Minor | Sign-up saves the password as typed but sign-in trims it, so a password that starts or ends with a space can never sign in (from the code) | Same handling on both screens; don't trim passwords | Fixed in code, not re-tested |
@@ -539,5 +539,6 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | BUG-80 | 15.17 | Major | Tapping a notification while the app is closed opens the chat on top of the splash; Back then shows the splash logo for good and the app must be restarted | Back goes to the dashboard | Fixed, re-tested 2 Dec 2026 |
 | BUG-81 | 15.12 | Minor | A message also makes a notification when its chat is already open on screen | No notification for the open chat | Fixed, re-tested 2 Dec 2026 |
 | BUG-82 | 15.03 | Cosmetic | The status bar icon of notifications is a plain grey square | White logo | Fixed, re-tested 2 Dec 2026 |
-| BUG-83 | 15.19 | Minor | Notifications already in the tray stay there after signing out, so the next person on the phone can read them | Cleared on sign-out | Fixed in code, not re-tested |
+| BUG-83 | 15.19 | Minor | Notifications already in the tray stay there after signing out, so the next person on the phone can read them | Cleared on sign-out | Fixed, re-tested 2 Dec 2026 |
 | BUG-84 | 3.04 | Major | After a password reset the phone isn't registered for notifications until the app is restarted: Supabase reports 'passwordRecovery', not 'signedIn' | Registered straight away | Fixed in code, not re-tested (needs another reset) |
+| BUG-85 | 2.03 | Major | A new user's phone isn't registered for notifications until the app is restarted: it registers on sign-in, before the profile exists, and the database refuses it. A new mechanic would miss the approval message | Registered once the profile is created | Fixed in code, not re-tested (needs another sign-up) |
