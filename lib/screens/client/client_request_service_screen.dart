@@ -11,15 +11,19 @@ import 'package:mechaline/screens/client/client_dashboard_screen.dart';
 import 'package:mechaline/services/location_service.dart';
 import 'package:mechaline/services/service_request_service.dart';
 import 'package:mechaline/utils/constants.dart';
+import 'package:mechaline/utils/ui_helpers.dart';
+import 'package:mechaline/widgets/location_off_banner.dart';
 
 class ClientRequestServiceScreen extends StatefulWidget {
   final app_models.User? targetMechanic;
   final List<String>? preselectedServices;
+  final bool needsCargo;
 
   const ClientRequestServiceScreen({
     super.key,
     this.targetMechanic,
     this.preselectedServices,
+    this.needsCargo = false,
   });
 
   @override
@@ -41,19 +45,20 @@ class _ClientRequestServiceScreenState
   List<File> _selectedImages = [];
   DateTime? _scheduledTime;
   bool _isScheduled = false;
-  bool _needsCargo = false;
+  late bool _needsCargo = widget.needsCargo;
+  final _distanceController = TextEditingController();
+  bool _submitting = false;
+  // The address text that belongs to the pin; other text was typed by the client.
+  String? _pinAddress;
 
   LatLng? _currentLocation;
   Set<Marker> _markers = {};
-  Set<Polyline> _polylines = {};
   BitmapDescriptor? _wrenchPinIcon;
-  bool _isLoadingMechanics = false;
 
   @override
   void initState() {
     super.initState();
     _initLocation();
-    _loadNearbyMechanics();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final authProvider = Provider.of<AuthProvider>(context, listen: false);
@@ -88,6 +93,7 @@ class _ClientRequestServiceScreenState
     _phoneController.dispose();
     _addressController.dispose();
     _descriptionController.dispose();
+    _distanceController.dispose();
     _titleController.dispose();
     _mapController?.dispose();
     super.dispose();
@@ -132,70 +138,47 @@ class _ClientRequestServiceScreenState
   Future<void> _initLocation() async {
     try {
       final location = await LocationService().getCurrentLocation();
-      final address = await LocationService().getAddressFromCoordinates(
-        latitude: location.latitude!,
-        longitude: location.longitude!,
+      final here = LatLng(location.latitude!, location.longitude!);
+      // At once: a slow flight from the default city could be stopped half way.
+      _mapController?.moveCamera(
+        CameraUpdate.newLatLngZoom(here, AppConstants.defaultMapZoom),
       );
-
-      final newLocation = LatLng(location.latitude!, location.longitude!);
-
-      if (_wrenchPinIcon == null) {
-        try {
-          _wrenchPinIcon = await _createCustomWrenchPinIcon();
-        } catch (_) {}
-      }
-
-      setState(() {
-        _currentLocation = newLocation;
-        _addressController.text = address;
-
-        _markers.add(Marker(
-          markerId: const MarkerId('my_location'),
-          position: newLocation,
-          icon: _wrenchPinIcon ??
-              BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueOrange),
-          infoWindow: const InfoWindow(title: 'Your Location'),
-        ));
-      });
-
-      _mapController?.animateCamera(
-        CameraUpdate.newLatLngZoom(newLocation, AppConstants.defaultMapZoom),
-      );
-
-      _loadNearbyMechanics();
+      await _setPin(here);
     } catch (e) {
-      debugPrint('Error initializing location: $e');
+      debugPrint('Error initializing location: $e'); // the banner says so
     }
   }
 
-  Future<void> _loadNearbyMechanics() async {
-    if (_currentLocation == null) return;
-    setState(() => _isLoadingMechanics = true);
+  /// Moves the pin and fills in its address, unless the client typed their own.
+  Future<void> _setPin(LatLng position) async {
+    final typed = _addressController.text.trim();
+    final keepText = typed.isNotEmpty && typed != _pinAddress;
     try {
-      if (_wrenchPinIcon == null) {
-        try {
-          _wrenchPinIcon = await _createCustomWrenchPinIcon();
-        } catch (_) {}
-      }
-
-      final newMarkers = <Marker>{
+      _wrenchPinIcon ??= await _createCustomWrenchPinIcon();
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _currentLocation = position;
+      _markers = {
         Marker(
           markerId: const MarkerId('my_location'),
-          position: _currentLocation!,
+          position: position,
           icon: _wrenchPinIcon ??
               BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueOrange),
-          infoWindow: const InfoWindow(title: 'Your Location'),
+          infoWindow: const InfoWindow(title: 'Service Location'),
         ),
       };
-
-      setState(() {
-        _markers = newMarkers;
-        _isLoadingMechanics = false;
-      });
-    } catch (e) {
-      debugPrint('Error loading mechanics: $e');
-      setState(() => _isLoadingMechanics = false);
+    });
+    if (keepText) return;
+    final address = await LocationService().getAddressFromCoordinates(
+        latitude: position.latitude, longitude: position.longitude);
+    // Only for the latest pin, and not over text typed meanwhile.
+    if (!mounted || _currentLocation != position || _addressController.text.trim() != typed) {
+      return;
     }
+    // No address found: leave the field empty, so they type one.
+    _pinAddress = address == 'Unknown location' ? '' : address;
+    _addressController.text = _pinAddress!;
   }
 
   Future<void> _showImagePickerModal() async {
@@ -244,9 +227,7 @@ class _ClientRequestServiceScreenState
     } catch (e) {
       debugPrint('Error picking image: $e');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error selecting image: $e')),
-        );
+        showMessage(context, 'Could not open the photo. Please try again.', error: true);
       }
     }
   }
@@ -254,24 +235,21 @@ class _ClientRequestServiceScreenState
   Future<void> _submitRequest() async {
     if (!_formKey.currentState!.validate()) return;
 
-    if (_currentLocation == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Location not available')),
-      );
-      return;
-    }
-
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => const Center(
-          child: CircularProgressIndicator(color: AppColors.primary)),
-    );
+    if (_submitting) return;
+    setState(() => _submitting = true);
 
     try {
-      double? cargoDistance;
-      if (_needsCargo && _currentLocation != null) {
-        cargoDistance = 5.0;
+      // No GPS and no pin: use the address they typed.
+      if (_currentLocation == null) {
+        final found = await LocationService().findAddress(_addressController.text.trim());
+        if (!mounted) return;
+        if (found == null) {
+          showMessage(context,
+              'We couldn\'t find that address. Tap your place on the map, or turn location on.',
+              error: true);
+          return;
+        }
+        await _setPin(found);
       }
 
       final name = _nameController.text.trim();
@@ -292,32 +270,23 @@ class _ClientRequestServiceScreenState
         images: _selectedImages,
         scheduledTime: _isScheduled ? _scheduledTime : null,
         needsCargo: _needsCargo,
-        cargoDistance: cargoDistance,
+        cargoDistance: _needsCargo ? double.parse(_distanceController.text) : null,
         targetMechanicId: widget.targetMechanic?.id,
         targetMechanicName: widget.targetMechanic?.shopName?.isNotEmpty == true
             ? widget.targetMechanic!.shopName!
             : widget.targetMechanic?.name,
       );
 
-      if (mounted) {
-        Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text('Service request submitted successfully!')),
-        );
-        Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const ClientDashboardScreen()),
-          (route) => false,
-        );
-      }
+      if (!mounted) return;
+      showMessage(context, 'Service request sent');
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const ClientDashboardScreen()),
+        (route) => false,
+      );
     } catch (e) {
-      debugPrint('Error submitting request: $e');
-      if (mounted) {
-        Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
-        );
-      }
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _submitting = false);
     }
   }
 
@@ -391,6 +360,8 @@ class _ClientRequestServiceScreenState
                   ),
                 ),
 
+              const LocationOffBanner(),
+
               // Map Preview Card (Matching Mockup 1:1)
               ClipRRect(
                 borderRadius: BorderRadius.circular(16),
@@ -407,26 +378,15 @@ class _ClientRequestServiceScreenState
                     myLocationButtonEnabled: false,
                     zoomControlsEnabled: false,
                     markers: _markers,
+                    style: isDarkMode ? _darkMapStyle : null,
                     onMapCreated: (controller) {
                       _mapController = controller;
-                      if (isDarkMode) {
-                        controller.setMapStyle(_darkMapStyle);
+                      if (_currentLocation != null) {
+                        controller.moveCamera(CameraUpdate.newLatLngZoom(
+                            _currentLocation!, AppConstants.defaultMapZoom));
                       }
                     },
-                    onTap: (position) {
-                      setState(() {
-                        _currentLocation = position;
-                        _markers.removeWhere((m) => m.markerId.value == 'my_location');
-                        _markers.add(Marker(
-                          markerId: const MarkerId('my_location'),
-                          position: position,
-                          icon: _wrenchPinIcon ??
-                              BitmapDescriptor.defaultMarkerWithHue(
-                                  BitmapDescriptor.hueOrange),
-                          infoWindow: const InfoWindow(title: 'Selected Location'),
-                        ));
-                      });
-                    },
+                    onTap: _setPin,
                   ),
                 ),
               ),
@@ -450,7 +410,7 @@ class _ClientRequestServiceScreenState
                 controller: _nameController,
                 isDarkMode: isDarkMode,
                 validator: (val) =>
-                    val == null || val.isEmpty ? 'Please enter your name' : null,
+                    val == null || val.trim().isEmpty ? 'Please enter your name' : null,
               ),
               const SizedBox(height: 16),
 
@@ -462,7 +422,7 @@ class _ClientRequestServiceScreenState
                 isDarkMode: isDarkMode,
                 keyboardType: TextInputType.phone,
                 validator: (val) =>
-                    val == null || val.isEmpty ? 'Please enter phone number' : null,
+                    isValidPhone(val ?? '') ? null : phoneError,
               ),
               const SizedBox(height: 16),
 
@@ -473,7 +433,7 @@ class _ClientRequestServiceScreenState
                 controller: _addressController,
                 isDarkMode: isDarkMode,
                 validator: (val) =>
-                    val == null || val.isEmpty ? 'Please enter location' : null,
+                    val == null || val.trim().isEmpty ? 'Please enter location' : null,
               ),
               const SizedBox(height: 16),
 
@@ -485,7 +445,7 @@ class _ClientRequestServiceScreenState
                 isDarkMode: isDarkMode,
                 maxLines: 4,
                 validator: (val) =>
-                    val == null || val.isEmpty ? 'Please describe your issue' : null,
+                    val == null || val.trim().isEmpty ? 'Please describe your issue' : null,
               ),
               const SizedBox(height: 16),
 
@@ -495,6 +455,22 @@ class _ClientRequestServiceScreenState
 
               // 6. Need Cargo Service Card
               _buildCargoServiceTile(isDarkMode),
+              if (_needsCargo) ...[
+                const SizedBox(height: 16),
+                _buildLabeledInputField(
+                  label: 'Towing distance (km)',
+                  hintText: 'How far does the vehicle need to go?',
+                  controller: _distanceController,
+                  isDarkMode: isDarkMode,
+                  keyboardType: TextInputType.number,
+                  validator: (val) {
+                    final km = double.tryParse(val ?? '');
+                    return km == null || !(km > 0 && km <= 1000)
+                        ? 'Enter a distance from 1 to 1000 km'
+                        : null;
+                  },
+                ),
+              ],
               const SizedBox(height: 28),
 
               // 7. Submit Request Dark Black Pill Button
@@ -684,10 +660,10 @@ class _ClientRequestServiceScreenState
               color: isDarkMode ? Colors.white12 : const Color(0xFFF5F5F5),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: const Icon(
+            child: Icon(
               Icons.local_shipping_outlined,
               size: 26,
-              color: Colors.black87,
+              color: isDarkMode ? Colors.white70 : Colors.black87,
             ),
           ),
           const SizedBox(width: 14),
@@ -714,69 +690,33 @@ class _ClientRequestServiceScreenState
               ],
             ),
           ),
-          InkWell(
-            onTap: () {
-              setState(() {
-                _needsCargo = !_needsCargo;
-              });
-            },
-            borderRadius: BorderRadius.circular(6),
-            child: Container(
-              width: 24,
-              height: 24,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(
-                  color: _needsCargo ? const Color(0xFF1E1E1E) : Colors.grey[400]!,
-                  width: 2,
-                ),
-                color: _needsCargo ? const Color(0xFF1E1E1E) : Colors.transparent,
-              ),
-              child: _needsCargo
-                  ? const Icon(Icons.check, size: 16, color: Colors.white)
-                  : null,
-            ),
+          Checkbox(
+            value: _needsCargo,
+            activeColor: AppColors.primary,
+            onChanged: (v) => setState(() => _needsCargo = v ?? false),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildSubmitButton() {
-    return Container(
-      width: double.infinity,
-      height: 56,
-      decoration: BoxDecoration(
-        color: const Color(0xFF1E1E1E),
-        borderRadius: BorderRadius.circular(28),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.25),
-            blurRadius: 14,
-            offset: const Offset(0, 5),
+  Widget _buildSubmitButton() => SizedBox(
+        width: double.infinity,
+        height: 56,
+        child: ElevatedButton(
+          onPressed: _submitting ? null : _submitRequest,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            foregroundColor: Colors.white,
+            shape: const StadiumBorder(),
           ),
-        ],
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: _submitRequest,
-          borderRadius: BorderRadius.circular(28),
-          child: const Center(
-            child: Text(
-              'Submit Request',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-                color: Colors.white,
-                letterSpacing: 0.3,
-              ),
-            ),
-          ),
+          child: _submitting
+              ? const SizedBox(
+                  width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Text('Submit Request',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
         ),
-      ),
-    );
-  }
+      );
 
   static const String _darkMapStyle = '''
 [

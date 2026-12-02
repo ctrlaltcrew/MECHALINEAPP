@@ -1,15 +1,17 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
+import 'package:flutter/gestures.dart';
 import 'package:provider/provider.dart';
-import 'package:image_picker/image_picker.dart';
 import 'dart:io';
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/screens/auth/login_screen.dart';
-import 'package:mechaline/screens/client/client_dashboard_screen.dart';
-import 'package:mechaline/screens/mechanic/mechanic_dashboard_screen.dart';
+import 'package:mechaline/screens/common/info_screens.dart';
+import 'package:mechaline/screens/common/splash_screen.dart';
 import 'package:mechaline/utils/constants.dart';
 import 'package:mechaline/widgets/custom_text_field.dart';
 import 'package:mechaline/widgets/app_logo.dart';
+import 'package:mechaline/widgets/cnic_photos.dart';
+import 'package:mechaline/utils/ui_helpers.dart';
+import 'package:mechaline/services/profile_data.dart';
 import 'package:mechaline/services/location_service.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -43,7 +45,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
   // CNIC photo uploads
   File? _cnicFrontImage;
   File? _cnicBackImage;
-  final ImagePicker _imagePicker = ImagePicker();
 
   final List<String> _availableSkills = [
     'Engine Repair',
@@ -70,485 +71,96 @@ class _RegisterScreenState extends State<RegisterScreen> {
     _licenseController.dispose();
     _addressController.dispose();
     _cnicController.dispose();
+    _openTerms.dispose();
+    _openPrivacy.dispose();
     super.dispose();
   }
 
-  Future<void> _pickCnicImage({required bool isFront}) async {
-    final picked = await _imagePicker.pickImage(
-      source: ImageSource.gallery,
-      imageQuality: 80,
-    );
-    if (picked != null) {
-      setState(() {
-        if (isFront) {
-          _cnicFrontImage = File(picked.path);
-        } else {
-          _cnicBackImage = File(picked.path);
-        }
-      });
-    }
-  }
+  late final _openTerms = TapGestureRecognizer()
+    ..onTap = () => Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const InfoPage.terms()));
+  late final _openPrivacy = TapGestureRecognizer()
+    ..onTap = () => Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const InfoPage.privacy()));
 
-  Future<void> _register() async {
-    if (_formKey.currentState!.validate()) {
-      // Validate mechanic-specific fields
-      if (_userType == AppConstants.userTypeMechanic) {
-        if (_shopNameController.text.trim().isEmpty) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Please enter your shop name'),
-              backgroundColor: AppColors.error,
-            ),
-          );
-          return;
-        }
-        if (_experienceController.text.trim().isEmpty) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Please enter your years of experience'),
-              backgroundColor: AppColors.error,
-            ),
-          );
-          return;
-        }
-        if (_selectedSkills.isEmpty) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Please select at least one skill'),
-              backgroundColor: AppColors.error,
-            ),
-          );
-          return;
-        }
-        if (_cnicFrontImage == null) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Please upload your CNIC front photo'),
-              backgroundColor: AppColors.error,
-            ),
-          );
-          return;
-        }
-        if (_cnicBackImage == null) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Please upload your CNIC back photo'),
-              backgroundColor: AppColors.error,
-            ),
-          );
-          return;
-        }
-      }
-
-      if (!_agreeToTerms) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Please agree to the Terms and Conditions'),
-            backgroundColor: AppColors.error,
-          ),
-        );
-        return;
-      }
-
-      final authProvider = Provider.of<AuthProvider>(context, listen: false);
-
-      // Fetch location BEFORE creating account (with proper permission init)
-      Map<String, dynamic>? locationMap;
-      if (_userType == AppConstants.userTypeMechanic) {
-        try {
-          final locationService = LocationService();
-          // initializeLocation handles permissions first
-          final locData = await locationService.initializeLocation();
-          if (locData != null &&
-              locData.latitude != null &&
-              locData.longitude != null) {
-            locationMap = {
-              'lat': locData.latitude!,
-              'lng': locData.longitude!,
-              'latitude': locData.latitude!,
-              'longitude': locData.longitude!,
-            };
-          }
-        } catch (e) {
-          debugPrint('Location fetch at registration failed: $e');
-        }
-      }
-
-      final success = await authProvider.register(
-        name: _nameController.text.trim(),
-        email: _emailController.text.trim(),
-        password: _passwordController.text,
-        phone: _phoneController.text.trim(),
-        userType: _userType,
+  TextSpan _link(String text, TapGestureRecognizer recognizer) => TextSpan(
+        text: text,
+        recognizer: recognizer,
+        style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w600),
       );
 
-      if (success && mounted) {
-        // If mechanic, save additional profile fields.
-        // approval_status is 'pending' — admin must approve.
-        if (_userType == AppConstants.userTypeMechanic) {
-          await authProvider.updateProfile({
-            'shop_name': _shopNameController.text.trim(),
-            'experience_years':
-                int.tryParse(_experienceController.text.trim()) ?? 0,
-            'license_number': _licenseController.text.trim(),
-            'address': _addressController.text.trim(),
-            if (_cnicController.text.trim().isNotEmpty)
-              'cnic': _cnicController.text.trim(),
-            'skills': _selectedSkills,
-            'is_available': false, // not available until approved
-            'approval_status': 'pending', // ← always start as pending
-            'kyc_completed': true,
-            if (locationMap != null) 'location': locationMap,
-          });
-        }
-
-        if (_userType == AppConstants.userTypeClient) {
-          Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const ClientDashboardScreen()),
-          );
-        } else {
-          // Mechanic goes directly to dashboard which shows the pending review UI
-          Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const MechanicDashboardScreen()),
-          );
-        }
-      }
+  Future<void> _register() async {
+    // Scroll to the first field that needs fixing; the form is long.
+    final invalid = _formKey.currentState!.validateGranularly();
+    if (invalid.isNotEmpty) {
+      Scrollable.ensureVisible(invalid.first.context,
+          alignment: 0.2, duration: const Duration(milliseconds: 300));
+      return;
     }
-  }
-
-  Future<void> _signInWithGoogle() async {
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final result = await authProvider.signInWithGoogle();
-
-    if (!mounted) return;
-
-    if (result == null) {
-      // User canceled or error occurred
-      if (authProvider.error != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(authProvider.error!)),
-        );
-      }
+    final isMechanic = _userType == AppConstants.userTypeMechanic;
+    final problem = isMechanic && (_cnicFrontImage == null || _cnicBackImage == null)
+        ? 'Please add photos of your CNIC front and back'
+        : isMechanic && _selectedSkills.isEmpty
+            ? 'Please select at least one skill'
+            : !_agreeToTerms
+                ? 'Please agree to the Terms and Conditions'
+                : null;
+    if (problem != null) {
+      showMessage(context, problem, error: true);
       return;
     }
 
-    if (result['isNewUser'] == true) {
-      final phone = _phoneController.text.trim();
-      final password = _passwordController.text.trim();
-      final cnic = _cnicController.text.trim().replaceAll('-', '');
+    final authProvider = Provider.of<AuthProvider>(context, listen: false);
 
-      if (phone.isEmpty) {
-        _showCompleteProfileDialog(result);
-      } else {
-        final success = await authProvider.completeGoogleSignUp(
-          userType: _userType,
-          phone: phone,
-          password: password.isNotEmpty ? password : null,
-          cnic: cnic.isNotEmpty ? cnic : null,
-        );
-
-        if (_userType == AppConstants.userTypeMechanic) {
-          await authProvider.updateProfile({'approval_status': 'pending'});
-        }
-
-        if (!mounted) return;
-
-        if (success) {
-          if (_userType == AppConstants.userTypeClient) {
-            Navigator.of(context).pushReplacement(
-              MaterialPageRoute(builder: (_) => const ClientDashboardScreen()),
-            );
-          } else {
-            Navigator.of(context).pushReplacement(
-              MaterialPageRoute(builder: (_) => const MechanicDashboardScreen()),
-            );
-          }
-        } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: Text(authProvider.error ?? 'Failed to complete signup')),
-          );
-        }
-      }
-    } else {
-      // Existing user - navigate to dashboard
-      final userType = result['userType'];
-      if (userType == AppConstants.userTypeClient) {
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const ClientDashboardScreen()),
-        );
-      } else if (userType == AppConstants.userTypeMechanic) {
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const MechanicDashboardScreen()),
-        );
+    // Asked before creating the account, so the shop has a location from the start.
+    Map<String, dynamic>? shopLocation;
+    if (isMechanic) {
+      try {
+        final here = await LocationService().getCurrentLocation();
+        shopLocation = {'lat': here.latitude, 'lng': here.longitude};
+      } catch (e) {
+        debugPrint('Location fetch at registration failed: $e');
       }
     }
+
+    final success = await authProvider.register(
+      name: _nameController.text.trim(),
+      email: _emailController.text.trim(),
+      password: _passwordController.text,
+      phone: _phoneController.text.trim(),
+      userType: _userType,
+    );
+    if (!success || !mounted) return; // the error is shown above the form
+
+    if (isMechanic) {
+      // The account exists now. If this part fails the dashboard asks for the
+      // details again (kyc_completed stays false).
+      try {
+        await uploadCnicPhotos(_cnicFrontImage!, _cnicBackImage!);
+        await authProvider.updateProfile({
+          'shop_name': _shopNameController.text.trim(),
+          'experience_years': int.tryParse(_experienceController.text.trim()) ?? 0,
+          'license_number': _licenseController.text.trim(),
+          'address': _addressController.text.trim(),
+          'cnic': _cnicController.text.trim(),
+          'skills': _selectedSkills,
+          'kyc_completed': true,
+          if (shopLocation != null) 'location': shopLocation,
+        });
+      } catch (e) {
+        debugPrint('Saving mechanic details failed: $e');
+      }
+      if (!mounted) return;
+    }
+    _goHome(_userType);
   }
 
-  void _showCompleteProfileDialog(Map<String, dynamic> userData) {
-    final passwordController = TextEditingController(text: _passwordController.text);
-    final phoneController = TextEditingController(text: _phoneController.text);
-    final cnicController = TextEditingController(text: _cnicController.text);
-    bool obscurePassword = true;
-    String? errorMessage;
-    bool isLoading = false;
-
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
-          title: const Text('Complete Your Profile'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  'Welcome ${userData['name']}!\n\nPlease enter your details to complete registration:',
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: phoneController,
-                  keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(
-                    labelText: 'Phone Number',
-                    hintText: 'Enter your phone number',
-                    border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.phone_outlined),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                if (_userType == AppConstants.userTypeMechanic) ...[
-                  TextField(
-                    controller: cnicController,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'CNIC Number (Optional)',
-                      hintText: 'Enter CNIC without dashes',
-                      border: OutlineInputBorder(),
-                      prefixIcon: Icon(Icons.credit_card),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                TextField(
-                  controller: passwordController,
-                  obscureText: obscurePassword,
-                  decoration: InputDecoration(
-                    labelText: 'Set Password (Optional)',
-                    hintText: 'Create a password for email login',
-                    border: const OutlineInputBorder(),
-                    prefixIcon: const Icon(Icons.lock_outline),
-                    suffixIcon: IconButton(
-                      icon: Icon(
-                        obscurePassword ? Icons.visibility_off : Icons.visibility,
-                      ),
-                      onPressed: () {
-                        setState(() => obscurePassword = !obscurePassword);
-                      },
-                    ),
-                  ),
-                ),
-                if (isLoading) ...[
-                  const SizedBox(height: 12),
-                  const CircularProgressIndicator(),
-                ] else if (errorMessage != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    errorMessage!,
-                    style: const TextStyle(color: Colors.red, fontSize: 12),
-                    textAlign: TextAlign.center,
-                  ),
-                ],
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: isLoading ? null : () async {
-                await context.read<AuthProvider>().logout();
-                if (mounted) Navigator.pop(context);
-              },
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: isLoading ? null : () async {
-                final phone = phoneController.text.trim();
-                final password = passwordController.text.trim();
-                final cnic = cnicController.text.trim().replaceAll('-', '');
-
-                if (phone.isEmpty) {
-                  setState(() {
-                    errorMessage = 'Phone number is required';
-                  });
-                  return;
-                }
-
-                Navigator.pop(context);
-                final authProvider = context.read<AuthProvider>();
-                final success = await authProvider.completeGoogleSignUp(
-                  userType: _userType,
-                  phone: phone,
-                  password: password.isNotEmpty ? password : null,
-                  cnic: cnic.isNotEmpty ? cnic : null,
-                );
-
-                if (_userType == AppConstants.userTypeMechanic) {
-                  await authProvider.updateProfile({'approval_status': 'pending'});
-                }
-
-                if (!mounted) return;
-
-                if (success) {
-                  if (_userType == AppConstants.userTypeClient) {
-                    Navigator.of(context).pushReplacement(
-                      MaterialPageRoute(
-                          builder: (_) => const ClientDashboardScreen()),
-                    );
-                  } else {
-                    Navigator.of(context).pushReplacement(
-                      MaterialPageRoute(
-                          builder: (_) => const MechanicDashboardScreen()),
-                    );
-                  }
-                } else {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                        content: Text(authProvider.error ??
-                            'Failed to complete profile')),
-                  );
-                }
-              },
-              child: const Text('Submit'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCnicUploadCard({
-    required String label,
-    required File? image,
-    required bool isFront,
-    required bool isDarkMode,
-  }) {
-    return GestureDetector(
-      onTap: () => _pickCnicImage(isFront: isFront),
-      child: Container(
-        height: 110,
-        decoration: BoxDecoration(
-          color: isDarkMode ? AppColors.darkCard : AppColors.lightCard,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: image != null
-                ? AppColors.primary
-                : (isDarkMode ? AppColors.darkBorder : AppColors.lightBorder),
-            width: image != null ? 2 : 1,
-          ),
-        ),
-        child: image != null
-            ? ClipRRect(
-                borderRadius: BorderRadius.circular(11),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Image.file(image, fit: BoxFit.cover),
-                    Positioned(
-                      bottom: 0,
-                      left: 0,
-                      right: 0,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        color: Colors.black54,
-                        child: Text(
-                          label,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              )
-            : Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.add_photo_alternate_outlined,
-                    size: 28,
-                    color: isDarkMode ? Colors.white54 : Colors.black38,
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: isDarkMode ? Colors.white70 : AppColors.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Tap to upload',
-                    style: TextStyle(
-                      fontSize: 10,
-                      color: isDarkMode ? Colors.white38 : Colors.black38,
-                    ),
-                  ),
-                ],
-              ),
-      ),
-    );
-  }
-
-  Widget _buildUserTypeCard({
-    required String label,
-    required IconData icon,
-    required bool isSelected,
-    required bool isDarkMode,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 16),
-      decoration: BoxDecoration(
-        color: isSelected
-            ? AppColors.primary
-            : (isDarkMode ? AppColors.darkCard : AppColors.lightCard),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: isSelected
-              ? AppColors.primary
-              : (isDarkMode ? AppColors.darkBorder : AppColors.lightBorder),
-        ),
-      ),
-      child: Column(
-        children: [
-          Icon(
-            icon,
-            size: 32,
-            color: isSelected
-                ? Colors.white
-                : (isDarkMode ? Colors.white70 : Colors.black54),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: isSelected
-                  ? Colors.white
-                  : (isDarkMode ? Colors.white70 : Colors.black54),
-            ),
-          ),
-        ],
-      ),
-    );
+  void _goHome(String? userType) {
+    final home = homeScreen(userType);
+    if (home != null) {
+      Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => home), (_) => false);
+    }
   }
 
   @override
@@ -625,7 +237,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                 fontWeight: FontWeight.w600,
                                 color: _userType == AppConstants.userTypeClient
                                     ? Colors.white
-                                    : AppColors.textPrimary,
+                                    : (isDarkMode ? Colors.white70 : AppColors.textPrimary),
                               ),
                             ),
                           ),
@@ -652,7 +264,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                 fontWeight: FontWeight.w600,
                                 color: _userType == AppConstants.userTypeMechanic
                                     ? Colors.white
-                                    : AppColors.textPrimary,
+                                    : (isDarkMode ? Colors.white70 : AppColors.textPrimary),
                               ),
                             ),
                           ),
@@ -699,7 +311,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   hintText: 'Enter your full name',
                   prefixIcon: Icons.person_outline,
                   validator: (v) =>
-                      v == null || v.isEmpty ? 'Please enter your name' : null,
+                      v == null || v.trim().isEmpty ? 'Please enter your name' : null,
                 ),
                 const SizedBox(height: 16),
                 CustomTextField(
@@ -711,9 +323,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   validator: (v) {
                     if (v == null || v.isEmpty)
                       return 'Please enter your email';
-                    final emailRegex =
-                        RegExp(r'^[\w\.\-]+@([\w\-]+\.)+[\w\-]{2,4}$');
-                    if (!emailRegex.hasMatch(v)) {
+                    if (!RegExp(r'^\S+@\S+\.\S{2,}$').hasMatch(v.trim())) {
                       return 'Please enter a valid email';
                     }
                     return null;
@@ -726,9 +336,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   hintText: 'Enter your phone number',
                   prefixIcon: Icons.phone_outlined,
                   keyboardType: TextInputType.phone,
-                  validator: (v) => v == null || v.isEmpty
-                      ? 'Please enter your phone number'
-                      : null,
+                  validator: (v) => isValidPhone(v ?? '') ? null : phoneError,
                 ),
                 const SizedBox(height: 16),
                 CustomTextField(
@@ -869,26 +477,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _buildCnicUploadCard(
-                          label: 'Front Side',
-                          image: _cnicFrontImage,
-                          isFront: true,
-                          isDarkMode: isDarkMode,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _buildCnicUploadCard(
-                          label: 'Back Side',
-                          image: _cnicBackImage,
-                          isFront: false,
-                          isDarkMode: isDarkMode,
-                        ),
-                      ),
-                    ],
+                  CnicPhotos(
+                    front: _cnicFrontImage,
+                    back: _cnicBackImage,
+                    onFront: (f) => setState(() => _cnicFrontImage = f),
+                    onBack: (f) => setState(() => _cnicBackImage = f),
                   ),
                   const SizedBox(height: 16),
                   Text(
@@ -917,8 +510,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             }
                           });
                         },
+                        showCheckmark: false, // it would push the other chips sideways
                         selectedColor: AppColors.primaryButton,
-                        checkmarkColor: Colors.white,
                         labelStyle: TextStyle(
                           color: isSelected
                               ? Colors.white
@@ -958,14 +551,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
                           style: TextStyle(
                             color: isDarkMode ? Colors.white70 : AppColors.lightTextSecondary,
                           ),
-                          children: const [
-                            TextSpan(
-                              text: 'Terms and Conditions',
-                              style: TextStyle(
-                                color: AppColors.primary,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
+                          children: [
+                            _link('Terms and Conditions', _openTerms),
+                            const TextSpan(text: ' and the '),
+                            _link('Privacy Policy', _openPrivacy),
                           ],
                         ),
                       ),

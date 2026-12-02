@@ -1,8 +1,13 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/screens/mechanic/mechanic_dashboard_screen.dart';
+import 'package:mechaline/services/location_service.dart';
+import 'package:mechaline/services/profile_data.dart';
 import 'package:mechaline/utils/constants.dart';
+import 'package:mechaline/utils/ui_helpers.dart';
+import 'package:mechaline/widgets/cnic_photos.dart';
 import 'package:mechaline/widgets/app_button.dart';
 import 'package:mechaline/widgets/custom_text_field.dart';
 
@@ -87,10 +92,59 @@ class _KycOnboardingScreenState extends State<KycOnboardingScreen> {
     super.dispose();
   }
 
+  File? _cnicFront;
+  File? _cnicBack;
+  bool _saving = false;
+
+  String? _personalProblem() {
+    if (_fullNameController.text.trim().isEmpty) return 'Please enter your name';
+    if (!RegExp(r'^\d{13}$').hasMatch(_cnicController.text.replaceAll('-', '').trim())) {
+      return 'CNIC must be 13 digits';
+    }
+    if (!isValidPhone(_whatsappController.text)) return phoneError;
+    if (_cnicFront == null || _cnicBack == null) {
+      return 'Please add photos of your CNIC front and back';
+    }
+    return null;
+  }
+
+  String? _businessProblem() {
+    if (_workshopNameController.text.trim().isEmpty) return 'Please enter your workshop name';
+    if (_shopLocationController.text.trim().isEmpty) return 'Please enter your shop address';
+    if (int.tryParse(_experienceController.text.trim()) == null) {
+      return 'Please enter your years of experience';
+    }
+    if (_selectedServices.isEmpty) return 'Please select at least one service';
+    return null;
+  }
+
   Future<void> _submitKyc() async {
+    final problem = _businessProblem();
+    if (problem != null) {
+      showMessage(context, problem, error: true);
+      return;
+    }
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
+    setState(() => _saving = true);
     try {
-      final updates = <String, dynamic>{
+      // Jobs are matched against the shop's position: the typed address, or
+      // where the phone is now.
+      final location = LocationService();
+      final found = await location.findAddress(
+          '${_shopLocationController.text.trim()}, ${_cityController.text.trim()}');
+      Map<String, dynamic>? shop;
+      if (found != null) {
+        shop = {'lat': found.latitude, 'lng': found.longitude};
+      } else {
+        try {
+          final here = await location.getCurrentLocation();
+          shop = {'lat': here.latitude, 'lng': here.longitude};
+        } on LocationOff catch (e) {
+          debugPrint('No shop position: $e'); // can be set in the profile
+        }
+      }
+      await uploadCnicPhotos(_cnicFront!, _cnicBack!);
+      await authProvider.updateProfile({
         'name': _fullNameController.text.trim(),
         'cnic': _cnicController.text.trim(),
         'dob': _dobController.text.trim(),
@@ -98,26 +152,24 @@ class _KycOnboardingScreenState extends State<KycOnboardingScreen> {
         'whatsapp': _whatsappController.text.trim(),
         'shop_name': _workshopNameController.text.trim(),
         'address': _shopLocationController.text.trim(),
-        'max_distance_km': double.tryParse(_distanceController.text.trim()) ?? 15.0,
-        'experience_years': int.tryParse(_experienceController.text.trim()) ?? 1,
+        'max_distance_km':
+            (double.tryParse(_distanceController.text.trim()) ?? 15.0).clamp(1, 30),
+        'experience_years': int.parse(_experienceController.text.trim()),
         'city': _cityController.text.trim(),
         'skills': _selectedServices,
         'kyc_completed': true,
+        if (shop != null) 'location': shop,
         // approval_status is intentionally NOT set here — admin controls it
-      };
-
-      await authProvider.updateProfile(updates);
-
+      });
       if (!mounted) return;
-
-      Navigator.of(context).pushReplacement(
+      Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => const MechanicDashboardScreen()),
+        (_) => false,
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to save KYC: $e')),
-      );
+      setState(() => _saving = false);
+      showError(context, e);
     }
   }
 
@@ -293,15 +345,23 @@ class _KycOnboardingScreenState extends State<KycOnboardingScreen> {
             prefixIcon: Icons.phone_outlined,
             keyboardType: TextInputType.phone,
           ),
+          const SizedBox(height: 16),
+          const Text('CNIC Photos', style: TextStyle(fontWeight: FontWeight.w500)),
+          const SizedBox(height: 8),
+          CnicPhotos(
+            front: _cnicFront,
+            back: _cnicBack,
+            onFront: (f) => setState(() => _cnicFront = f),
+            onBack: (f) => setState(() => _cnicBack = f),
+          ),
           const SizedBox(height: 32),
           AppButton(
             label: 'Continue',
             variant: AppButtonVariant.primary,
             onPressed: () {
-              if (_fullNameController.text.isEmpty || _cnicController.text.isEmpty) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Please enter your Name and CNIC')),
-                );
+              final problem = _personalProblem();
+              if (problem != null) {
+                showMessage(context, problem, error: true);
                 return;
               }
               _pageController.nextPage(
@@ -410,8 +470,8 @@ class _KycOnboardingScreenState extends State<KycOnboardingScreen> {
                     }
                   });
                 },
+                showCheckmark: false,
                 selectedColor: AppColors.primaryButton,
-                checkmarkColor: Colors.white,
                 labelStyle: TextStyle(
                   color: isSelected
                       ? Colors.white
@@ -441,6 +501,7 @@ class _KycOnboardingScreenState extends State<KycOnboardingScreen> {
                 child: AppButton(
                   label: 'Complete',
                   variant: AppButtonVariant.primary,
+                  isLoading: _saving,
                   onPressed: _submitKyc,
                 ),
               ),

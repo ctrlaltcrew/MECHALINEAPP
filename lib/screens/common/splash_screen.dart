@@ -8,7 +8,16 @@ import 'package:mechaline/screens/client/client_dashboard_screen.dart';
 import 'package:mechaline/screens/mechanic/mechanic_dashboard_screen.dart';
 import 'package:mechaline/utils/constants.dart';
 import 'package:mechaline/services/notification_service.dart';
+import 'package:mechaline/utils/ui_helpers.dart';
 import 'package:mechaline/widgets/app_logo.dart';
+
+/// The first screen for a role, or null when the user has none yet.
+Widget? homeScreen(String? userType) => switch (userType) {
+      AppConstants.userTypeClient => const ClientDashboardScreen(),
+      AppConstants.userTypeMechanic => const MechanicDashboardScreen(),
+      AppConstants.userTypeAdmin => const AdminApprovalsScreen(),
+      _ => null,
+    };
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -47,63 +56,25 @@ class _SplashScreenState extends State<SplashScreen>
     });
   }
 
-  void navigateToNextScreen() async {
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
+  bool _offline = false;
 
-    try {
-      if (authProvider.isAuthenticated) {
-        await Future.delayed(const Duration(milliseconds: 300));
-
-        if (!mounted) return;
-
-        try {
-          final userType = await authProvider.getUserType().catchError((e) {
-            debugPrint('getSplashUserType error: $e');
-            return null;
-          });
-
-          if (!mounted) return;
-
-          if (userType == AppConstants.userTypeClient) {
-            Navigator.of(context).pushReplacement(
-              MaterialPageRoute(builder: (_) => const ClientDashboardScreen()),
-            );
-            NotificationService().openInitialPush();
-          } else if (userType == AppConstants.userTypeMechanic) {
-            Navigator.of(context).pushReplacement(
-              MaterialPageRoute(
-                  builder: (_) => const MechanicDashboardScreen()),
-            );
-            NotificationService().openInitialPush();
-          } else if (userType == AppConstants.userTypeAdmin) {
-            Navigator.of(context).pushReplacement(
-              MaterialPageRoute(builder: (_) => const AdminApprovalsScreen()),
-            );
-          } else {
-            Navigator.of(context).pushReplacement(
-              MaterialPageRoute(builder: (_) => const OnboardingScreen()),
-            );
-          }
-        } catch (e) {
-          debugPrint('SplashScreen getUserType exception: $e');
-          if (mounted) {
-            Navigator.of(context).pushReplacement(
-              MaterialPageRoute(builder: (_) => const OnboardingScreen()),
-            );
-          }
-        }
-      } else {
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const OnboardingScreen()),
-        );
+  Future<void> navigateToNextScreen() async {
+    final auth = Provider.of<AuthProvider>(context, listen: false);
+    Widget next = const OnboardingScreen();
+    if (auth.isAuthenticated) {
+      try {
+        next = homeScreen(await auth.getUserType()) ?? next;
+      } catch (e) {
+        // Still signed in, only the profile didn't load: never show sign-in.
+        debugPrint('Splash: profile not loaded: $e');
+        if (mounted) setState(() => _offline = true);
+        return;
       }
-    } catch (e) {
-      debugPrint('SplashScreen navigateToNextScreen error: $e');
-      if (mounted) {
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const OnboardingScreen()),
-        );
-      }
+    }
+    if (!mounted) return;
+    Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => next));
+    if (next is! OnboardingScreen && next is! AdminApprovalsScreen) {
+      NotificationService().openInitialPush();
     }
   }
 
@@ -119,7 +90,12 @@ class _SplashScreenState extends State<SplashScreen>
 
     return Scaffold(
       backgroundColor: isDarkMode ? AppColors.darkBackground : AppColors.lightBackground,
-      body: SafeArea(
+      body: _offline
+          ? LoadError(TimeoutException('profile'), onRetry: () {
+              setState(() => _offline = false);
+              navigateToNextScreen();
+            })
+          : SafeArea(
         child: Column(
           children: [
             const Spacer(),

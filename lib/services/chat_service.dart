@@ -1,7 +1,7 @@
 import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:mechaline/models/chat_message.dart';
 import 'package:mechaline/services/db.dart';
+import 'package:mechaline/services/profile_data.dart';
 
 class ChatService {
   /// A message as screens expect it: system messages carry sender 'system',
@@ -31,35 +31,47 @@ class ChatService {
     return id as String;
   }
 
-  /// Live chats the user takes part in (plain maps with 'id' and 'participants').
+  /// Live chats the user takes part in, newest first: plain maps with 'id',
+  /// 'other' (the other person's profile, or null) and 'unread' (a count).
   /// RLS already limits the stream to the user's own chats.
-  Stream<List<Map<String, dynamic>>> watchUserChats(String uid) => db
+  Stream<List<Map<String, dynamic>>> watchUserChats(String uid) => live(() => db
           .from('chats')
           .stream(primaryKey: ['id'])
           .asyncMap((list) async {
         final chats = rows(list);
         if (chats.isEmpty) return chats;
-        final members = await db
-            .from('chat_participants')
-            .select('chat_id, user_id')
-            .inFilter('chat_id', chats.map((c) => c['id']).toList());
+        final ids = chats.map((c) => c['id']).toList();
+        final (members, unread) = await (
+          db
+              .from('chat_participants')
+              .select('chat_id, user:profiles(*)')
+              .inFilter('chat_id', ids)
+              .neq('user_id', uid),
+          db
+              .from('messages')
+              .select('chat_id')
+              .inFilter('chat_id', ids)
+              .neq('sender_id', uid)
+              .eq('is_read', false),
+        ).wait;
         for (final c in chats) {
-          c['participants'] = [
-            for (final m in members)
-              if (m['chat_id'] == c['id']) m['user_id'] as String
-          ];
+          final other = members.where((m) => m['chat_id'] == c['id']).firstOrNull?['user'];
+          c['other'] = other == null ? null : appProfile(Map<String, dynamic>.from(other));
+          c['unread'] = unread.where((m) => m['chat_id'] == c['id']).length;
         }
+        chats.sort((a, b) =>
+            (b['updated_at'] as DateTime).compareTo(a['updated_at'] as DateTime));
         return chats;
-      });
+      }));
 
   /// Live newest message of a chat, or null.
-  Stream<Map<String, dynamic>?> watchLastMessage(String chatId) => db
+  Stream<Map<String, dynamic>?> watchLastMessage(String chatId) => live(() => db
       .from('messages')
       .stream(primaryKey: ['id'])
       .eq('chat_id', chatId)
       .order('created_at', ascending: false)
       .limit(1)
-      .asyncMap((l) async => l.isEmpty ? null : await _message(l.first));
+      .asyncMap((l) async => l.isEmpty ? null : await _message(l.first)));
 
   /// The other participant of a chat, or null.
   Future<String?> getOtherParticipantId(String chatId, String myUid) async {
@@ -73,15 +85,15 @@ class ChatService {
   }
 
   /// Stream messages for a chatId, oldest first.
-  Stream<List<ChatMessage>> getMessagesByChat(String chatId) => db
+  Stream<List<ChatMessage>> getMessagesByChat(String chatId) => live(() => db
       .from('messages')
       .stream(primaryKey: ['id'])
       .eq('chat_id', chatId)
       .order('created_at', ascending: true)
       .asyncMap((list) async => [
-            for (final r in list)
+            for (final r in rows(list))
               ChatMessage.fromMap(await _message(r), r['id'].toString())
-          ]);
+          ]));
 
   /// Send a message (text, or with an image / voice note) to a chat.
   /// The database updates the chat's last message.
@@ -145,28 +157,5 @@ class ChatService {
         .eq('chat_id', chatId)
         .eq('sender_id', senderId)
         .eq('is_read', false);
-  }
-
-  /// Delete the user's chats idle for longer than [maxAge], unless linked to an
-  /// open request. Messages go with them (cascade).
-  Future<int> deleteOldChats({Duration maxAge = const Duration(days: 1)}) async {
-    try {
-      final cutoff = DateTime.now().subtract(maxAge).toUtc().toIso8601String();
-      final old = await db
-          .from('chats')
-          .select('id, request:service_requests(status)')
-          .lt('updated_at', cutoff);
-      final ids = [
-        for (final c in old)
-          if (!['pending', 'accepted', 'on_the_way', 'arrived', 'in_progress']
-              .contains((c['request'] as Map?)?['status']))
-            c['id']
-      ];
-      if (ids.isNotEmpty) await db.from('chats').delete().inFilter('id', ids);
-      return ids.length;
-    } catch (e) {
-      debugPrint('Error in deleteOldChats: $e');
-      return 0;
-    }
   }
 }

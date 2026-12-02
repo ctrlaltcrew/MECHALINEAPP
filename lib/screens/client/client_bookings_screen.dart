@@ -4,6 +4,8 @@ import 'package:mechaline/screens/client/workshop_details_screen.dart';
 import 'package:mechaline/services/service_request_service.dart';
 import 'package:mechaline/services/location_service.dart';
 import 'package:mechaline/utils/constants.dart';
+import 'package:mechaline/utils/ui_helpers.dart';
+import 'package:mechaline/widgets/location_off_banner.dart';
 
 class ClientBookingsScreen extends StatefulWidget {
   const ClientBookingsScreen({super.key});
@@ -15,6 +17,7 @@ class ClientBookingsScreen extends StatefulWidget {
 class _ClientBookingsScreenState extends State<ClientBookingsScreen> {
   List<Map<String, dynamic>> _nearbyMechanics = [];
   bool _isLoading = false;
+  Object? _error;
 
   @override
   void initState() {
@@ -23,23 +26,18 @@ class _ClientBookingsScreenState extends State<ClientBookingsScreen> {
   }
 
   Future<void> _loadMechanics() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
     try {
-      final loc = await LocationService().getCurrentLocation();
-      if (loc.latitude != null && loc.longitude != null) {
-        final data = await ServiceRequestService().getNearbyMechanics(
-          latitude: loc.latitude!,
-          longitude: loc.longitude!,
-          radiusKm: 30.0,
-        );
-        if (mounted) {
-          setState(() {
-            _nearbyMechanics = data;
-          });
-        }
-      }
+      final loc = await LocationService().getCurrentLocation(orSaved: true);
+      final data = await ServiceRequestService()
+          .getNearbyMechanics(latitude: loc.latitude!, longitude: loc.longitude!)
+          .timeout(const Duration(seconds: 15));
+      if (mounted) setState(() => _nearbyMechanics = data);
     } catch (e) {
-      debugPrint('Bookings mechanics load error: $e');
+      if (mounted) setState(() => _error = e);
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -109,11 +107,11 @@ class _ClientBookingsScreenState extends State<ClientBookingsScreen> {
                     ),
                     IconButton(
                       icon: Icon(
-                        Icons.tune,
+                        Icons.refresh,
                         color: isDarkMode ? Colors.white70 : const Color(0xFF1E1E1E),
                       ),
                       onPressed: _loadMechanics,
-                      tooltip: 'Filter mechanics',
+                      tooltip: 'Refresh',
                     ),
                   ],
                 ),
@@ -121,15 +119,23 @@ class _ClientBookingsScreenState extends State<ClientBookingsScreen> {
                 const SizedBox(height: 14),
 
                 // 3. Mechanics List
-                if (_isLoading)
+                const LocationOffBanner(),
+                if (_isLoading && _nearbyMechanics.isEmpty)
                   const Center(
                     child: Padding(
                       padding: EdgeInsets.all(40),
                       child: CircularProgressIndicator(color: AppColors.primary),
                     ),
                   )
+                else if (_error != null && _nearbyMechanics.isEmpty)
+                  LoadError(_error, onRetry: _loadMechanics)
                 else if (_nearbyMechanics.isEmpty)
-                  _buildDefaultMechanicsList(isDarkMode)
+                  const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(40),
+                      child: Text('No mechanics near you yet'),
+                    ),
+                  )
                 else
                   ListView.separated(
                     shrinkWrap: true,
@@ -139,13 +145,7 @@ class _ClientBookingsScreenState extends State<ClientBookingsScreen> {
                     itemBuilder: (context, index) {
                       final entry = _nearbyMechanics[index];
                       final mechanic = entry['user'] as app_models.User;
-                      final distanceMeters = entry['distanceMeters'] as double?;
-                      final distanceKm = distanceMeters != null
-                          ? (distanceMeters / 1000.0).toStringAsFixed(1)
-                          : '1.0';
-
-                      final rawRating = entry['rating'] as double? ?? mechanic.rating ?? 4.7;
-                      final ratingStr = rawRating > 0 ? rawRating.toStringAsFixed(1) : '4.7';
+                      final meters = entry['distanceMeters'] as double;
 
                       return _buildMechanicCard(
                         context: context,
@@ -153,16 +153,15 @@ class _ClientBookingsScreenState extends State<ClientBookingsScreen> {
                         mechanic: mechanic,
                         shopName: mechanic.shopName?.isNotEmpty == true
                             ? mechanic.shopName!
-                            : (mechanic.name.isNotEmpty ? mechanic.name : 'Auto Spot'),
+                            : (mechanic.name.isNotEmpty ? mechanic.name : 'Workshop'),
                         location: mechanic.address?.isNotEmpty == true
                             ? mechanic.address!
-                            : 'Johar Town, Lahore',
-                        rating: ratingStr,
-                        eta: '${(double.tryParse(distanceKm) ?? 1.0 * 10).round() + 10} min',
-                        distance: '$distanceKm km away',
+                            : 'No address given',
+                        rating: ratingLabel(entry['rating'] as double),
+                        travel: '${distanceLabel(meters)} · ${etaLabel(meters)}',
                         services: (mechanic.skills != null && mechanic.skills!.isNotEmpty)
                             ? mechanic.skills!.take(3).join(', ')
-                            : 'General Repair, Diagnostics, Oil Change',
+                            : '',
                         imageUrl: mechanic.profileImage,
                         isOnline: mechanic.isOnline,
                       );
@@ -178,57 +177,14 @@ class _ClientBookingsScreenState extends State<ClientBookingsScreen> {
     );
   }
 
-  Widget _buildDefaultMechanicsList(bool isDarkMode) {
-    return Column(
-      children: [
-        _buildMechanicCard(
-          context: context,
-          isDarkMode: isDarkMode,
-          shopName: 'Auto Spot',
-          location: 'Johar Town, Lahore',
-          rating: '4.7',
-          eta: '20 min',
-          distance: '1 km away',
-          services: 'General Repair, Diagnostics, Oil Change',
-          isOnline: true,
-        ),
-        const SizedBox(height: 16),
-        _buildMechanicCard(
-          context: context,
-          isDarkMode: isDarkMode,
-          shopName: 'Auto Spot',
-          location: 'Johar Town, Lahore',
-          rating: '4.7',
-          eta: '20 min',
-          distance: '1.5 km away',
-          services: 'General Repair, Diagnostics, Oil Change',
-          isOnline: true,
-        ),
-        const SizedBox(height: 16),
-        _buildMechanicCard(
-          context: context,
-          isDarkMode: isDarkMode,
-          shopName: 'Auto Spot',
-          location: 'Johar Town, Lahore',
-          rating: '4.7',
-          eta: '20 min',
-          distance: '2.5 km away',
-          services: 'General Repair, Diagnostics, Oil Change',
-          isOnline: true,
-        ),
-      ],
-    );
-  }
-
   Widget _buildMechanicCard({
     required BuildContext context,
     required bool isDarkMode,
-    app_models.User? mechanic,
+    required app_models.User mechanic,
     required String shopName,
     required String location,
     required String rating,
-    required String eta,
-    required String distance,
+    required String travel,
     required String services,
     String? imageUrl,
     bool isOnline = true,
@@ -261,8 +217,8 @@ class _ClientBookingsScreenState extends State<ClientBookingsScreen> {
                     height: 65,
                     color: isDarkMode ? Colors.grey[800] : const Color(0xFF1C2833),
                     child: imageUrl != null && imageUrl.isNotEmpty
-                        ? Image.network(
-                            imageUrl,
+                        ? Image(
+                            image: photo(imageUrl),
                             width: 65,
                             height: 65,
                             fit: BoxFit.cover,
@@ -362,6 +318,7 @@ class _ClientBookingsScreenState extends State<ClientBookingsScreen> {
               child: Row(
                 children: [
                   Expanded(
+                    flex: 2,
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
@@ -372,9 +329,9 @@ class _ClientBookingsScreenState extends State<ClientBookingsScreen> {
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          eta,
+                          travel,
                           style: TextStyle(
-                            fontSize: 15,
+                            fontSize: 14,
                             fontWeight: FontWeight.bold,
                             color: isDarkMode ? Colors.white : const Color(0xFF1E1E1E),
                           ),
@@ -420,17 +377,11 @@ class _ClientBookingsScreenState extends State<ClientBookingsScreen> {
               height: 48,
               child: ElevatedButton(
                 onPressed: () {
-                  if (mechanic != null) {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => WorkshopDetailsScreen(workshop: mechanic),
-                      ),
-                    );
-                  } else {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Viewing workshop details...')),
-                    );
-                  }
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => WorkshopDetailsScreen(workshop: mechanic),
+                    ),
+                  );
                 },
                 style: ElevatedButton.styleFrom(
                   backgroundColor: isDarkMode ? const Color(0xFF3A3A3C) : const Color(0xFF1E1E1E),

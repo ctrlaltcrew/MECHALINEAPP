@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/providers/theme_provider.dart';
+import 'package:mechaline/services/db.dart';
 import 'package:mechaline/services/payment_service.dart';
 import 'package:mechaline/utils/constants.dart';
+import 'package:mechaline/utils/ui_helpers.dart';
 import 'package:intl/intl.dart';
 
 class MechanicEarningsScreen extends StatefulWidget {
@@ -15,6 +17,8 @@ class MechanicEarningsScreen extends StatefulWidget {
 
 class _MechanicEarningsScreenState extends State<MechanicEarningsScreen> {
   final PaymentService _paymentService = PaymentService();
+  late final _payments = _paymentService.getMechanicPaymentHistory(currentUid ?? '');
+  late final _total = _paymentService.getMechanicTotalEarnings(currentUid ?? '');
   String _selectedFilter = 'today'; // today, week, month, all
 
   @override
@@ -56,7 +60,7 @@ class _MechanicEarningsScreenState extends State<MechanicEarningsScreen> {
               ),
             ),
             child: FutureBuilder<double>(
-              future: _paymentService.getMechanicTotalEarnings(mechanicId),
+              future: _total,
               builder: (context, snapshot) {
                 final totalEarnings = snapshot.data ?? 0.0;
                 return Column(
@@ -76,7 +80,7 @@ class _MechanicEarningsScreenState extends State<MechanicEarningsScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Rs ${totalEarnings.toStringAsFixed(0)}',
+                      rs(totalEarnings),
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 36,
@@ -109,24 +113,13 @@ class _MechanicEarningsScreenState extends State<MechanicEarningsScreen> {
           // Earnings History List
           Expanded(
             child: StreamBuilder<List<Map<String, dynamic>>>(
-              stream: _paymentService.getMechanicPaymentHistory(mechanicId),
+              stream: _payments,
               builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const Center(child: CircularProgressIndicator());
+                if (snapshot.hasError && !snapshot.hasData) {
+                  return LoadError(snapshot.error);
                 }
-
-                if (snapshot.hasError) {
-                  return Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(Icons.error_outline,
-                            size: 48, color: AppColors.error),
-                        const SizedBox(height: 16),
-                        Text('Error: ${snapshot.error}'),
-                      ],
-                    ),
-                  );
+                if (!snapshot.hasData) {
+                  return const Center(child: CircularProgressIndicator());
                 }
 
                 final allPayments = snapshot.data ?? [];
@@ -172,7 +165,7 @@ class _MechanicEarningsScreenState extends State<MechanicEarningsScreen> {
                               ),
                             ),
                             Text(
-                              'Rs ${filteredEarnings.toStringAsFixed(0)}',
+                              rs(filteredEarnings),
                               style: const TextStyle(
                                 fontSize: 20,
                                 fontWeight: FontWeight.bold,
@@ -251,7 +244,7 @@ class _MechanicEarningsScreenState extends State<MechanicEarningsScreen> {
     }
 
     final dateStr = createdAt != null
-        ? DateFormat('MMM dd, yyyy • hh:mm a').format(createdAt)
+        ? DateFormat('MMM dd, yyyy • h:mm a').format(createdAt)
         : 'Date unavailable';
 
     // Status color
@@ -316,7 +309,7 @@ class _MechanicEarningsScreenState extends State<MechanicEarningsScreen> {
         title: Row(
           children: [
             Text(
-              '+Rs ${amount.toStringAsFixed(0)}',
+              '+${rs(amount)}',
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.bold,
@@ -327,7 +320,7 @@ class _MechanicEarningsScreenState extends State<MechanicEarningsScreen> {
             Icon(statusIcon, color: statusColor, size: 20),
             const SizedBox(width: 4),
             Text(
-              status.toUpperCase(),
+              statusLabel(status).toUpperCase(),
               style: TextStyle(
                 fontSize: 10,
                 fontWeight: FontWeight.bold,
@@ -420,7 +413,7 @@ class _MechanicEarningsScreenState extends State<MechanicEarningsScreen> {
               ),
               const SizedBox(height: 20),
               _buildDetailRow('Amount Received',
-                  '+Rs ${payment['amount']?.toStringAsFixed(0) ?? '0'}'),
+                  '+${rs(payment['amount'] as num?)}'),
               _buildDetailRow('Payment Method',
                   _formatPaymentMethod(payment['payment_method'] ?? 'cash')),
               _buildDetailRow('Status', payment['status'] ?? 'completed'),

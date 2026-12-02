@@ -78,8 +78,7 @@ class OnboardingScreen extends StatelessWidget {
                           left: 60,
                           top: 50,
                           child: _buildMapPin(
-                            label: 'Auto Spot',
-                            rating: '4.9',
+                            label: 'Workshop',
                             iconColor: AppColors.primary,
                           ),
                         ),
@@ -89,8 +88,7 @@ class OnboardingScreen extends StatelessWidget {
                           right: 40,
                           top: 110,
                           child: _buildMapPin(
-                            label: 'Mech Pro',
-                            rating: '4.8',
+                            label: 'Mechanic',
                             iconColor: const Color(0xFF1C1C1C),
                           ),
                         ),
@@ -184,7 +182,7 @@ class OnboardingScreen extends StatelessWidget {
                                         ),
                                       ),
                                       const Text(
-                                        '3 verified workshops within 2 km',
+                                        'See verified workshops around you',
                                         style: TextStyle(
                                           fontSize: 11,
                                           color: AppColors.lightTextSecondary,
@@ -218,7 +216,7 @@ class OnboardingScreen extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               Text(
-                'Find Your Trusted Mechanics Through\nMechaline Platfrom',
+                'Find Your Trusted Mechanics Through\nMechaline Platform',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 14,
@@ -268,7 +266,6 @@ class OnboardingScreen extends StatelessWidget {
 
   Widget _buildMapPin({
     required String label,
-    required String rating,
     required Color iconColor,
   }) {
     return Column(
@@ -298,16 +295,6 @@ class OnboardingScreen extends StatelessWidget {
                   color: Color(0xFF1E1E1E),
                 ),
               ),
-              const SizedBox(width: 4),
-              const Icon(Icons.star, color: Colors.amber, size: 11),
-              Text(
-                rating,
-                style: const TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFF6B7280),
-                ),
-              ),
             ],
           ),
         ),
@@ -318,74 +305,6 @@ class OnboardingScreen extends StatelessWidget {
           size: 28,
         ),
       ],
-    );
-  }
-}
-
-class AuthChoiceScreen extends StatelessWidget {
-  const AuthChoiceScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-
-    return Scaffold(
-      backgroundColor: isDarkMode ? AppColors.darkBackground : AppColors.lightBackground,
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              // Logo
-              const AppLogo(size: 80),
-              const SizedBox(height: 32),
-              Text(
-                'Welcome To Mechaline',
-                style: TextStyle(
-                  fontSize: 32,
-                  fontWeight: FontWeight.bold,
-                  color: isDarkMode ? Colors.white : AppColors.textPrimary,
-                ),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'Find Your Trusted Mechanics Through Mechaline Platform',
-                style: TextStyle(
-                  fontSize: 16,
-                  color: isDarkMode ? Colors.white70 : AppColors.lightTextSecondary,
-                ),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 48),
-              AppButton(
-                label: 'Sign In',
-                variant: AppButtonVariant.primary,
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => const LoginScreen(),
-                    ),
-                  );
-                },
-              ),
-              const SizedBox(height: 16),
-              AppButton(
-                label: 'Create Account',
-                variant: AppButtonVariant.outline,
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => const RegisterScreen(),
-                    ),
-                  );
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

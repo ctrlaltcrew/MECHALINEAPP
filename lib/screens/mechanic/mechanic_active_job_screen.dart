@@ -1,6 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import '../../services/fare_service.dart';
 import '../../providers/auth_provider.dart';
@@ -9,10 +9,21 @@ import '../../services/service_request_service.dart';
 import '../../services/chat_service.dart';
 import '../../models/service_request.dart';
 import '../../models/fare.dart';
-import '../../screens/client/client_chat_screen.dart';
+import '../../screens/common/chat_screen.dart';
 import '../../screens/common/fare_agreement_screen.dart';
 import '../../utils/constants.dart';
-import '../../utils/fare_calculator.dart';
+import '../../utils/ui_helpers.dart';
+import '../../services/db.dart';
+
+/// The active job as a page of its own (the dashboard shows it as a tab).
+class MechanicActiveJobPage extends StatelessWidget {
+  const MechanicActiveJobPage({super.key});
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+      appBar: AppBar(title: const Text('Active Job')),
+      body: const MechanicActiveJobScreen());
+}
 
 class MechanicActiveJobScreen extends StatefulWidget {
   const MechanicActiveJobScreen({Key? key}) : super(key: key);
@@ -25,52 +36,53 @@ class MechanicActiveJobScreen extends StatefulWidget {
 class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
   final ServiceRequestService _serviceRequestService = ServiceRequestService();
   ServiceRequest? _currentRequest;
+  Stream<Fare?>? _fare;
+  StreamSubscription? _jobsSub;
   bool _isLoading = true;
+  bool _busy = false; // a status change is being saved
+  Object? _error;
 
   @override
   void initState() {
     super.initState();
     _loadActiveJob();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // Reload whenever screen becomes visible again
-    _loadActiveJob();
-  }
-
-  Future<void> _loadActiveJob() async {
-    if (!mounted) return;
-
-    setState(() => _isLoading = true);
-
-    try {
-      // Add a small delay to ensure Firestore is updated
-      await Future.delayed(const Duration(milliseconds: 500));
-
-      final activeJobs = await _serviceRequestService.getMechanicActiveJobs();
-      if (mounted) {
-        setState(() {
-          _currentRequest = activeJobs.isNotEmpty ? activeJobs.first : null;
-          _isLoading = false;
-        });
-      }
-    } catch (e) {
-      debugPrint('Error loading active job: $e');
-      if (mounted) {
-        setState(() {
-          _currentRequest = null;
-          _isLoading = false;
-        });
-      }
+    final uid = currentUid;
+    if (uid != null) {
+      // e.g. the client cancels
+      _jobsSub = _serviceRequestService
+          .watchRequests(mechanicId: uid)
+          .skip(1)
+          .listen((_) => _loadActiveJob(), onError: (_) {});
     }
   }
 
-  Future<void> _refreshActiveJob() async {
-    await _loadActiveJob();
+  @override
+  void dispose() {
+    _jobsSub?.cancel();
+    super.dispose();
   }
 
+  Future<void> _loadActiveJob() async {
+    try {
+      final activeJobs = await _serviceRequestService.getMechanicActiveJobs();
+      if (!mounted) return;
+      setState(() {
+        final job = activeJobs.isNotEmpty ? activeJobs.first : null;
+        if (job?.id != _currentRequest?.id) {
+          _fare = job == null ? null : FareService().watchFareForRequest(job.id);
+        }
+        _currentRequest = job;
+        _error = null;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e;
+        _isLoading = false;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -81,12 +93,17 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
     return Container(
       color: isDark ? const Color(0xFF1A1A1A) : Colors.white,
       child: RefreshIndicator(
-        onRefresh: _refreshActiveJob,
+        onRefresh: _loadActiveJob,
         color: AppColors.primary,
         child: _isLoading
             ? Center(child: CircularProgressIndicator(color: AppColors.primary))
             : _currentRequest == null
-                ? _buildNoActiveJob(themeProvider)
+                ? _error != null
+                    ? LoadError(_error, onRetry: () {
+                        setState(() => _isLoading = true);
+                        _loadActiveJob();
+                      })
+                    : _buildNoActiveJob(themeProvider)
                 : _buildActiveJobDetails(
                     _currentRequest!, themeProvider, authProvider),
       ),
@@ -120,18 +137,15 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
 
   Widget _buildActiveJobDetails(ServiceRequest job, ThemeProvider themeProvider,
       AuthProvider authProvider) {
-    // Use finalCost if available, otherwise calculate base price from service type
-    final price =
-        job.finalCost ?? FareCalculator.getServiceBaseRate(job.title) ?? 0.0;
     final clientName = job.client?.name ?? job.clientName ?? 'Client';
     final clientPhone = job.clientPhone ?? job.client?.phone ?? '';
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _buildJobCard(job, themeProvider, price),
+        _buildJobCard(job, themeProvider),
         const SizedBox(height: 16),
-        _buildClientInfo(clientName, clientPhone, themeProvider),
+        _buildClientInfo(job, clientName, clientPhone, themeProvider),
         const SizedBox(height: 16),
         _buildLocationInfo(job, themeProvider),
         const SizedBox(height: 16),
@@ -142,8 +156,7 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
     );
   }
 
-  Widget _buildJobCard(
-      ServiceRequest job, ThemeProvider themeProvider, double price) {
+  Widget _buildJobCard(ServiceRequest job, ThemeProvider themeProvider) {
     final isDark = themeProvider.isDarkMode;
     return Container(
       padding: const EdgeInsets.all(16),
@@ -173,7 +186,7 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
             decoration: BoxDecoration(
                 color: _getStatusColor(job.status),
                 borderRadius: BorderRadius.circular(12)),
-            child: Text(job.status.toUpperCase(),
+            child: Text(statusLabel(job.status).toUpperCase(),
                 style: const TextStyle(
                     color: Colors.white,
                     fontSize: 12,
@@ -185,20 +198,38 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
             style: TextStyle(
                 fontSize: 16,
                 color: isDark ? Colors.grey[300] : Colors.grey[700])),
-        const SizedBox(height: 12),
-        Row(children: [
-          const SizedBox(width: 4),
-          Text('Rs ${price.toStringAsFixed(0)}',
+        if (job.needsCargo) ...[
+          const SizedBox(height: 12),
+          Text(
+              'Cargo / towing needed'
+              '${job.cargoDistance == null ? '' : ', about ${job.cargoDistance!.round()} km'}',
               style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.black)),
-        ]),
+                  fontWeight: FontWeight.w600, color: AppColors.accentOrange)),
+        ],
+        if (job.images?.isNotEmpty == true) ...[
+          const SizedBox(height: 12),
+          PhotoStrip(job.images!),
+        ],
+        StreamBuilder<Fare?>(
+          stream: _fare,
+          builder: (context, snapshot) {
+            final price = snapshot.data?.amount ?? job.estimatedCost;
+            if (price == null) return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(rs(price),
+                  style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: isDark ? Colors.white : Colors.black)),
+            );
+          },
+        ),
       ]),
     );
   }
 
-  Widget _buildClientInfo(
+  Widget _buildClientInfo(ServiceRequest job,
       String clientName, String clientPhone, ThemeProvider themeProvider) {
     final isDark = themeProvider.isDarkMode;
     return Container(
@@ -213,14 +244,7 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
                 offset: const Offset(0, 2)),
           ]),
       child: Row(children: [
-        CircleAvatar(
-            radius: 25,
-            backgroundColor: AppColors.primary.withOpacity(0.1),
-            child: Text(clientName[0].toUpperCase(),
-                style: const TextStyle(
-                    color: AppColors.primary,
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold))),
+        Avatar(image: job.client?.profileImage, name: clientName, radius: 25),
         const SizedBox(width: 12),
         Expanded(
           child:
@@ -244,7 +268,8 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
           ]),
         ),
         IconButton(
-            onPressed: () => _makePhoneCall(clientPhone),
+            tooltip: 'Call client',
+            onPressed: () => callNumber(context, clientPhone),
             icon: const Icon(Icons.call, color: Color(0xFF2196F3))),
       ]),
     );
@@ -294,9 +319,8 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
   }
 
   Widget _buildFareSection(ServiceRequest job, ThemeProvider themeProvider) {
-    final isDark = themeProvider.isDarkMode;
     return StreamBuilder<Fare?>(
-      stream: FareService().watchFareForRequest(job.id),
+      stream: _fare,
       builder: (context, snapshot) {
         if (snapshot.data == null) {
           return Container(
@@ -351,8 +375,8 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
 
         final fare = snapshot.data!;
 
-        // Check if client sent a counter offer (neither confirmed)
-        final isCounterOffer = !fare.mechanicConfirmed && !fare.clientConfirmed;
+        // The client named another price; our own proposals are confirmed by us.
+        final isCounterOffer = !fare.mechanicConfirmed;
         final statusColor = fare.isBothConfirmed
             ? Colors.green
             : (isCounterOffer ? Colors.blue : Colors.orange);
@@ -399,13 +423,12 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
                       ),
                     ),
                   ),
-                  const Spacer(),
                   Text(
-                    'Rs ${fare.amount.toStringAsFixed(0)}',
+                    rs(fare.amount),
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
-                      color: isDark ? Colors.white : Colors.black87,
+                      color: Colors.black87,
                     ),
                   ),
                 ],
@@ -415,7 +438,7 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
                 'Work: ${fare.description}',
                 style: TextStyle(
                   fontSize: 14,
-                  color: isDark ? Colors.white : Colors.black87,
+                  color: Colors.black87,
                 ),
               ),
               const SizedBox(height: 8),
@@ -427,7 +450,7 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
                       children: [
                         const Text(
                           'Mechanic',
-                          style: TextStyle(fontSize: 12),
+                          style: TextStyle(fontSize: 12, color: Colors.black54),
                         ),
                         Text(
                           fare.mechanicConfirmed ? '✓ Confirmed' : '✗ Pending',
@@ -448,7 +471,7 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
                       children: [
                         const Text(
                           'Client',
-                          style: TextStyle(fontSize: 12),
+                          style: TextStyle(fontSize: 12, color: Colors.black54),
                         ),
                         Text(
                           fare.clientConfirmed ? '✓ Confirmed' : '✗ Pending',
@@ -504,19 +527,9 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
                             try {
                               await FareService().updateFare(
                                   fare.id, {'mechanic_confirmed': true});
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('✅ Counter offer accepted'),
-                                  backgroundColor: Colors.green,
-                                ),
-                              );
+                              if (mounted) showMessage(context, 'Counter offer accepted');
                             } catch (e) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text('Error: $e'),
-                                  backgroundColor: Colors.red,
-                                ),
-                              );
+                              if (mounted) showError(context, e);
                             }
                           },
                           icon: const Icon(Icons.check, size: 18),
@@ -552,7 +565,7 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
                     ] else ...[
                       Expanded(
                         child: ElevatedButton(
-                          onPressed: () {
+                          onPressed: fare.isBothConfirmed ? null : () {
                             Navigator.push(
                               context,
                               MaterialPageRoute(
@@ -593,7 +606,7 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
     final isDark = themeProvider.isDarkMode;
 
     return StreamBuilder<Fare?>(
-      stream: FareService().watchFareForRequest(job.id),
+      stream: _fare,
       builder: (context, snapshot) {
         bool bothFareConfirmed = false;
         bool fareExists = false;
@@ -654,7 +667,7 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
                     () => _setStatus(job, 'in_progress'), AppColors.success)
               else if (job.status == 'in_progress')
                 _actionButton('Complete Job',
-                    () => _completeJob(job, authProvider), AppColors.primary),
+                    () => _completeJob(job), AppColors.primary),
               const SizedBox(height: 8),
               SizedBox(
                 width: double.infinity,
@@ -681,7 +694,7 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
       SizedBox(
         width: double.infinity,
         child: ElevatedButton(
-          onPressed: onPressed,
+          onPressed: _busy ? null : onPressed,
           style: ElevatedButton.styleFrom(
             backgroundColor: color,
             foregroundColor: Colors.white,
@@ -699,114 +712,45 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
       'arrived': 'Client told you have arrived',
       'in_progress': 'Job started successfully',
     };
-    try {
+    await _run(() async {
       await _serviceRequestService.updateServiceRequestStatus(
         requestId: job.id,
         status: status,
       );
-      await _loadActiveJob();
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(done[status] ?? 'Updated')));
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
-        );
-      }
-    }
+      return done[status] ?? 'Updated';
+    });
   }
 
-  Future<void> _completeJob(
-      ServiceRequest job, AuthProvider authProvider) async {
-    final uid = authProvider.uid;
-    if (uid == null) return;
-
+  /// Saves one change at a time, then reloads the job.
+  Future<void> _run(Future<String> Function() change) async {
+    if (_busy) return;
+    setState(() => _busy = true);
     try {
-      double finalCost = job.finalCost ?? job.estimatedCost ?? job.price ?? 0.0;
+      final message = await change();
+      if (mounted) showMessage(context, message);
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
+    await _loadActiveJob();
+    if (mounted) setState(() => _busy = false);
+  }
 
-      // Try to use the confirmed fare amount if both sides agreed
-      try {
+  Future<void> _completeJob(ServiceRequest job) => _run(() async {
         final fare = await FareService().getFareForRequest(job.id);
-        if (fare != null && fare.isBothConfirmed && fare.amount > 0) {
-          finalCost = fare.amount;
-        }
-      } catch (e) {
-        debugPrint('No confirmed fare found, using fallback cost. Error: $e');
-      }
-
-      await _serviceRequestService.updateServiceRequestStatus(
-        requestId: job.id,
-        status: 'completed',
-        finalCost: finalCost,
-      );
-
-      // Reload job data
-      await _loadActiveJob();
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Job completed successfully')),
+        final agreed = fare != null && fare.isBothConfirmed ? fare.amount : null;
+        await _serviceRequestService.updateServiceRequestStatus(
+          requestId: job.id,
+          status: 'completed',
+          finalCost: agreed ?? job.estimatedCost ?? 0,
         );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
-        );
-      }
-    }
-  }
+        return 'Job completed successfully';
+      });
 
-  Future<void> _makePhoneCall(String phoneNumber) async {
-    // Remove any non-digit characters
-    final cleanNumber = phoneNumber.replaceAll(RegExp(r'[^0-9+]'), '');
-
-    if (cleanNumber.isEmpty) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Phone number not available')),
-        );
-      }
-      return;
-    }
-
-    final url = Uri.parse('tel:$cleanNumber');
-
-    try {
-      await launchUrl(url, mode: LaunchMode.externalApplication);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error making call: $e')),
-        );
-      }
-    }
-  }
-
-  Future<void> _openMaps(double latitude, double longitude) async {
-    final url = Uri.parse(
-        'https://www.google.com/maps/dir/?api=1&destination=$latitude,$longitude');
-
-    try {
-      if (await canLaunchUrl(url)) {
-        await launchUrl(url, mode: LaunchMode.externalApplication);
-      } else {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Could not open maps')),
-          );
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error opening maps: $e')),
-        );
-      }
-    }
-  }
+  Future<void> _openMaps(double latitude, double longitude) => openUri(
+      context,
+      Uri.parse(
+          'https://www.google.com/maps/dir/?api=1&destination=$latitude,$longitude'),
+      failed: 'Could not open maps');
 
   void _showLocationMap(double latitude, double longitude, String address) {
     showModalBottomSheet(
@@ -928,16 +872,14 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
         Navigator.of(context).pop(); // Remove loading
         Navigator.of(context).push(
           MaterialPageRoute(
-            builder: (_) => ClientChatScreen(chatId: chatId),
+            builder: (_) => ChatScreen(chatId: chatId),
           ),
         );
       }
     } catch (e) {
       if (mounted) {
         Navigator.of(context).pop(); // Remove loading
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to start chat: $e')),
-        );
+        showError(context, e);
       }
     }
   }
@@ -949,6 +891,9 @@ class _MechanicActiveJobScreenState extends State<MechanicActiveJobScreen> {
         return Colors.orange;
       case 'accepted':
         return AppColors.success;
+      case 'on_the_way':
+      case 'arrived':
+        return Colors.blue;
       case 'in_progress':
         return Colors.purple;
       case 'completed':

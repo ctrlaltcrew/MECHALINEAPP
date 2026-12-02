@@ -14,18 +14,18 @@ class FareService {
   Future<Fare?> getFareForRequest(String requestId) async => _first(
       await db.from('fares').select().eq('service_request_id', requestId).limit(1));
 
-  Stream<Fare?> watchFareForRequest(String requestId) => db
+  Stream<Fare?> watchFareForRequest(String requestId) => live(() => db
       .from('fares')
       .stream(primaryKey: ['id'])
       .eq('service_request_id', requestId)
-      .map(_first);
+      .map(_first));
 
   /// Live fares of a client (plain maps with 'id').
-  Stream<List<Map<String, dynamic>>> watchClientFares(String clientId) => db
+  Stream<List<Map<String, dynamic>>> watchClientFares(String clientId) => live(() => db
       .from('fares')
       .stream(primaryKey: ['id'])
       .eq('client_id', clientId)
-      .map(rows);
+      .map(rows));
 
   /// Proposes a new fare, or updates [existing]. The side submitting
   /// ([byMechanic]) confirms.

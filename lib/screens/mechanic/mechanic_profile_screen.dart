@@ -3,9 +3,14 @@ import 'package:provider/provider.dart';
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/providers/theme_provider.dart';
 import 'package:mechaline/utils/constants.dart';
+import 'package:mechaline/utils/ui_helpers.dart';
 import 'package:mechaline/utils/app_routes.dart';
+import 'package:mechaline/services/db.dart';
 import 'package:mechaline/services/chat_service.dart';
-import 'package:mechaline/screens/client/client_chat_screen.dart';
+import 'package:mechaline/screens/common/chat_screen.dart';
+import 'package:mechaline/screens/common/info_screens.dart';
+import 'package:mechaline/services/profile_data.dart';
+import 'package:mechaline/widgets/reset_password_dialog.dart';
 import 'package:mechaline/models/user.dart' as app_models;
 import 'package:mechaline/services/location_service.dart';
 import 'package:mechaline/services/payment_service.dart';
@@ -19,26 +24,27 @@ import 'dart:io';
 class MechanicProfileScreen extends StatefulWidget {
   final app_models.User? mechanic;
 
-  const MechanicProfileScreen({super.key, this.mechanic});
+  /// Shown as a tab, under the dashboard's own app bar.
+  final bool embedded;
+
+  const MechanicProfileScreen({super.key, this.mechanic, this.embedded = false});
 
   @override
   State<MechanicProfileScreen> createState() => _MechanicProfileScreenState();
 }
 
 class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
-  final _formKey = GlobalKey<FormState>();
   final _shopController = TextEditingController();
   final _addressController = TextEditingController();
   final _bioController = TextEditingController();
   final _experienceController = TextEditingController();
-  bool _isSaving = false;
   bool _isAvailable = true;
   bool _notificationsEnabled = true;
   bool _offersCargo = false;
   LatLng? _pickedLocation;
   final LocationService _locationService = LocationService();
-  final PaymentService _paymentService = PaymentService();
-  File? _profileImage;
+  File? _newPhoto; // being uploaded
+  Stream<Map<String, dynamic>>? _stats;
 
   final List<String> _selectedSkills = [];
   final List<String> _availableSkills = [
@@ -57,6 +63,8 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
   @override
   void initState() {
     super.initState();
+    final uid = Provider.of<AuthProvider>(context, listen: false).uid;
+    if (uid != null && widget.mechanic == null) _stats = live(() => _getMechanicStats(uid));
     _loadProfileData();
   }
 
@@ -69,11 +77,15 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
     super.dispose();
   }
 
-  void _loadProfileData() async {
+  Future<void> _loadProfileData() async {
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
 
-    // Refresh profile from Firestore
-    await authProvider.refreshUserProfile();
+    try {
+      await authProvider.refreshUserProfile();
+    } catch (e) {
+      debugPrint('Profile not refreshed: $e');
+    }
+    if (!mounted) return;
 
     if (widget.mechanic == null && authProvider.userProfile != null) {
       final profile = authProvider.userProfile!;
@@ -117,117 +129,32 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
   }
 
   Future<void> _pickImage() async {
-    final picker = ImagePicker();
-    final pickedFile =
-        await picker.pickImage(source: ImageSource.gallery, imageQuality: 70);
-    if (pickedFile != null) {
-      setState(() {
-        _profileImage = File(pickedFile.path);
-      });
-    }
-  }
-
-  Future<void> _useCurrentLocation() async {
+    if (_newPhoto != null) return;
     try {
-      final locData = await _locationService.getCurrentLocation();
-      final lat = locData.latitude!;
-      final lng = locData.longitude!;
-      final address = await _locationService.getAddressFromCoordinates(
-          latitude: lat, longitude: lng);
-      setState(() {
-        _pickedLocation = LatLng(lat, lng);
-        _addressController.text = address;
-      });
+      final picked = await ImagePicker()
+          .pickImage(source: ImageSource.gallery, imageQuality: 70, maxWidth: 800);
+      if (picked == null || !mounted) return;
+      setState(() => _newPhoto = File(picked.path));
+      final auth = Provider.of<AuthProvider>(context, listen: false);
+      await uploadProfilePhoto(_newPhoto!);
+      await auth.refreshUserProfile();
+      if (mounted) showMessage(context, 'Photo saved');
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Unable to fetch location: $e')));
-      }
-    }
-  }
-
-  Future<void> _saveProfile() async {
-    if (_formKey.currentState != null && !_formKey.currentState!.validate()) return;
-
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    setState(() => _isSaving = true);
-    try {
-      final updates = <String, dynamic>{
-        if (_shopController.text.isNotEmpty)
-          'shop_name': _shopController.text.trim(),
-        if (_addressController.text.isNotEmpty)
-          'address': _addressController.text.trim(),
-        if (_bioController.text.isNotEmpty) 'bio': _bioController.text.trim(),
-        if (_experienceController.text.isNotEmpty)
-          'experience_years':
-              int.tryParse(_experienceController.text.trim()) ?? 0,
-        if (_pickedLocation != null)
-          'location': {
-            'lat': _pickedLocation!.latitude,
-            'lng': _pickedLocation!.longitude,
-            'latitude': _pickedLocation!.latitude,
-            'longitude': _pickedLocation!.longitude,
-          },
-        'is_available': _isAvailable,
-        'is_online': _isAvailable,
-        'skills': _selectedSkills,
-        'offers_cargo': _offersCargo,
-        'user_type': 'mechanic',
-      };
-
-      await authProvider.updateProfile(updates);
-
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Profile updated successfully!'),
-            backgroundColor: AppColors.primary,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to save: $e'),
-            backgroundColor: AppColors.error,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
+      if (mounted) showError(context, e);
     } finally {
-      if (mounted) setState(() => _isSaving = false);
+      if (mounted) setState(() => _newPhoto = null);
     }
   }
 
-  Future<void> _syncTotalEarnings(String mechanicId) async {
+  /// Saves and says so; on failure the old values come back.
+  Future<bool> _save(Map<String, dynamic> updates) async {
     try {
-      setState(() => _isSaving = true);
-
-      await _paymentService.syncMechanicTotalEarnings(mechanicId);
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('✅ Earnings history synced successfully!'),
-            backgroundColor: AppColors.success,
-          ),
-        );
-      }
+      await Provider.of<AuthProvider>(context, listen: false).updateProfile(updates);
+      if (mounted) showMessage(context, 'Profile updated');
+      return true;
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to sync: $e'),
-            backgroundColor: AppColors.error,
-          ),
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isSaving = false);
-      }
+      if (mounted) showError(context, e);
+      return false;
     }
   }
 
@@ -258,10 +185,7 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
     // Own profile - clean drawer-style layout
     return Scaffold(
       backgroundColor: isDarkMode ? AppColors.darkBackground : Colors.white,
-      appBar: AppBar(
-        backgroundColor: isDarkMode ? AppColors.darkCard : Colors.white,
-        elevation: 0,
-      ),
+      appBar: widget.embedded ? null : AppBar(title: const Text('Profile')),
       body: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
         children: [
@@ -272,25 +196,16 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
                 onTap: _pickImage,
                 child: Stack(
                   children: [
-                    CircleAvatar(
-                      radius: 35,
-                      backgroundColor: AppColors.primary.withOpacity(0.1),
-                      backgroundImage: _profileImage != null
-                          ? FileImage(_profileImage!)
-                          : null,
-                      child: _profileImage == null
-                          ? Text(
-                              displayName.isNotEmpty
-                                  ? displayName[0].toUpperCase()
-                                  : 'M',
-                              style: TextStyle(
-                                fontSize: 32,
-                                color: AppColors.primary,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            )
-                          : null,
-                    ),
+                    _newPhoto != null
+                        ? CircleAvatar(
+                            radius: 35,
+                            backgroundImage: FileImage(_newPhoto!),
+                            child:
+                                const CircularProgressIndicator(color: Colors.white))
+                        : Avatar(
+                            image: profile?['profile_image'],
+                            name: displayName,
+                            radius: 35),
                     Positioned(
                       bottom: 0,
                       right: 0,
@@ -327,11 +242,10 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
                     const SizedBox(height: 2),
                     if (uid != null)
                       StreamBuilder<Map<String, dynamic>>(
-                        stream: _getMechanicStats(uid),
+                        stream: _stats,
                         builder: (context, snapshot) {
-                          final rating = snapshot.data?['rating'] ?? 0.0;
                           return Text(
-                            '★ ${rating.toStringAsFixed(2)}',
+                            '★ ${ratingLabel(snapshot.data?['rating'])}',
                             style: TextStyle(
                               color: Colors.amber,
                               fontSize: 14,
@@ -406,7 +320,7 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
           // Stats Summary
           if (uid != null)
             StreamBuilder<Map<String, dynamic>>(
-              stream: _getMechanicStats(uid),
+              stream: _stats,
               builder: (context, snapshot) {
                 final stats = snapshot.data ??
                     {
@@ -438,7 +352,7 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
                           );
                         },
                         child: _buildStatItem(
-                          'Rs ${stats['todayEarnings'].toStringAsFixed(0)}',
+                          rs(stats['todayEarnings']),
                           'Today',
                           Icons.attach_money,
                           isDarkMode,
@@ -529,9 +443,11 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
               value: _isAvailable,
               activeColor: AppColors.success,
               activeTrackColor: AppColors.success.withOpacity(0.5),
-              onChanged: (value) {
+              onChanged: (value) async {
                 setState(() => _isAvailable = value);
-                _saveProfile();
+                if (!await _save({'is_available': value}) && mounted) {
+                  setState(() => _isAvailable = !value);
+                }
               },
             ),
             isDarkMode: isDarkMode,
@@ -544,9 +460,11 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
               value: _offersCargo,
               activeColor: AppColors.success,
               activeTrackColor: AppColors.success.withOpacity(0.5),
-              onChanged: (value) {
+              onChanged: (value) async {
                 setState(() => _offersCargo = value);
-                _saveProfile();
+                if (!await _save({'offers_cargo': value}) && mounted) {
+                  setState(() => _offersCargo = !value);
+                }
               },
             ),
             isDarkMode: isDarkMode,
@@ -559,11 +477,21 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
               value: _notificationsEnabled,
               activeColor: AppColors.success,
               activeTrackColor: AppColors.success.withOpacity(0.5),
-              onChanged: (value) {
+              onChanged: (value) async {
                 setState(() => _notificationsEnabled = value);
-                _saveProfile();
+                if (!await _save({'notifications_enabled': value}) && mounted) {
+                  setState(() => _notificationsEnabled = !value);
+                }
               },
             ),
+            isDarkMode: isDarkMode,
+          ),
+          _buildMenuItem(
+            context,
+            'Change Password',
+            subtitle: 'We email you a code',
+            icon: Icons.lock_outline,
+            onTap: () => showResetPassword(context, authProvider.email ?? ''),
             isDarkMode: isDarkMode,
           ),
           _buildMenuItem(
@@ -583,7 +511,8 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
             context,
             'Support',
             icon: Icons.help_outline,
-            onTap: () => _showHelpSupport(context),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => const HelpSupportScreen(mechanic: true))),
             isDarkMode: isDarkMode,
           ),
           _buildMenuItem(
@@ -612,7 +541,6 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
               final confirm = await showDialog<bool>(
                 context: context,
                 builder: (context) => AlertDialog(
-                  backgroundColor: Colors.white,
                   title: const Text('Logout'),
                   content: const Text('Are you sure you want to logout?'),
                   shape: RoundedRectangleBorder(
@@ -720,63 +648,82 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
                       (isDarkMode ? Colors.grey[400] : Colors.grey[600]),
                   size: 20)
               : null),
-      onTap: onTap ?? () {},
+      onTap: onTap,
     );
   }
 
   // Dialog methods for clean UI
   void _showEditProfileDialog(BuildContext context, bool isDarkMode) {
+    String? shopError, yearsError;
+    var saving = false;
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-        backgroundColor: Colors.white,
-        title: const Text('Edit Profile',
-            style: TextStyle(color: Colors.black, fontSize: 24)),
-        content: SingleChildScrollView(
-          child: Column(
+      builder: (_) => StatefulBuilder(
+        builder: (ctx, setDialog) => AlertDialog(
+          scrollable: true,
+          title: const Text('Edit Profile'),
+          content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               TextField(
                 controller: _shopController,
-                decoration: const InputDecoration(
-                  labelText: 'Shop Name',
-                ),
+                decoration:
+                    InputDecoration(labelText: 'Shop Name', errorText: shopError),
               ),
               const SizedBox(height: 16),
               TextField(
                 controller: _experienceController,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Years of Experience',
-                ),
+                decoration: InputDecoration(
+                    labelText: 'Years of Experience', errorText: yearsError),
               ),
               const SizedBox(height: 16),
               TextField(
                 controller: _bioController,
                 maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: 'Bio',
-                ),
+                decoration: const InputDecoration(labelText: 'Bio'),
               ),
             ],
           ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      final shop = _shopController.text.trim();
+                      final yearsText = _experienceController.text.trim();
+                      final years = int.tryParse(yearsText);
+                      setDialog(() {
+                        shopError = shop.isEmpty ? 'Shop name can\'t be empty' : null;
+                        yearsError = yearsText.isEmpty ||
+                                (years != null && years >= 0 && years <= 70)
+                            ? null
+                            : 'Enter a number from 0 to 70';
+                      });
+                      if (shopError != null || yearsError != null) return;
+                      setDialog(() => saving = true);
+                      final ok = await _save({
+                        'shop_name': shop,
+                        'bio': _bioController.text.trim(),
+                        if (years != null) 'experience_years': years,
+                      });
+                      if (!ctx.mounted) return;
+                      if (ok) {
+                        Navigator.pop(ctx);
+                      } else {
+                        setDialog(() => saving = false);
+                      }
+                    },
+              child: const Text('Save'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel', style: TextStyle(color: Colors.black)),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(context);
-              _saveProfile();
-            },
-            child: const Text('Save', style: TextStyle(color: Colors.white)),
-          ),
-        ],
       ),
-    );
+    ).then((_) => _loadProfileData());
   }
 
   /// Edits "service – from Rs X" lines (profiles.price_list).
@@ -800,6 +747,8 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => AlertDialog(
+          insetPadding: const EdgeInsets.all(16),
+          contentPadding: const EdgeInsets.all(16),
           title: const Text('Price List'),
           content: SizedBox(
             width: double.maxFinite,
@@ -809,19 +758,21 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
                 for (final r in rows)
                   Row(children: [
                     Expanded(
-                      flex: 3,
+                      flex: 4,
                       child: TextField(
                           controller: r.service,
                           decoration: const InputDecoration(hintText: 'Service')),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      flex: 2,
+                      flex: 3,
                       child: TextField(
                           controller: r.price,
                           keyboardType: TextInputType.number,
+                          inputFormatters: moneyInput,
                           decoration: const InputDecoration(
-                              hintText: 'From', prefixText: 'Rs ')),
+                              hintText: 'From Rs',
+                              contentPadding: EdgeInsets.symmetric(horizontal: 8))),
                     ),
                     IconButton(
                       tooltip: 'Remove',
@@ -850,24 +801,20 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
                 final list = [
                   for (final r in rows)
                     if (r.service.text.trim().isNotEmpty &&
-                        (double.tryParse(r.price.text.trim()) ?? 0) > 0)
+                        parseAmount(r.price.text) != null)
                       {
                         'service': r.service.text.trim(),
-                        'price': double.parse(r.price.text.trim()),
+                        'price': parseAmount(r.price.text),
                       }
                 ];
                 Navigator.pop(dialogContext);
                 try {
                   await auth.updateProfile({'price_list': list});
                   if (mounted) {
-                    ScaffoldMessenger.of(this.context).showSnackBar(
-                        const SnackBar(content: Text('Price list saved')));
+                    showMessage(this.context, 'Price list saved');
                   }
                 } catch (e) {
-                  if (mounted) {
-                    ScaffoldMessenger.of(this.context)
-                        .showSnackBar(SnackBar(content: Text('Error: $e')));
-                  }
+                  if (mounted) showError(this.context, e);
                 }
               },
               child: const Text('Save'),
@@ -923,147 +870,139 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
             ),
             ElevatedButton(
               onPressed: () {
-                Navigator.pop(context);
-                _saveProfile();
+                Navigator.pop(context, true);
               },
               child: const Text('Save', style: TextStyle(color: Colors.white)),
             ),
           ],
         ),
       ),
-    );
+    ).then((save) async {
+      if (save == true) await _save({'skills': _selectedSkills});
+      _loadProfileData(); // a cancelled choice goes back
+    });
   }
 
   void _showLocationDialog(BuildContext context, bool isDarkMode) {
-    final latController = TextEditingController(
-      text: _pickedLocation != null ? _pickedLocation!.latitude.toString() : '',
-    );
-    final lngController = TextEditingController(
-      text: _pickedLocation != null ? _pickedLocation!.longitude.toString() : '',
-    );
+    final lat = TextEditingController(text: '${_pickedLocation?.latitude ?? ''}');
+    final lng = TextEditingController(text: '${_pickedLocation?.longitude ?? ''}');
+    String? addressError, latError, lngError, error;
+    var busy = false;
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        backgroundColor: isDarkMode ? AppColors.darkCard : Colors.white,
-        title: Text(
-          'Update Location & Coordinates',
-          style: TextStyle(
-            color: isDarkMode ? Colors.white : Colors.black,
-            fontSize: 20,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        content: SingleChildScrollView(
-          child: Column(
+      builder: (_) => StatefulBuilder(builder: (ctx, setDialog) {
+        Future<void> useGps() async {
+          setDialog(() {
+            busy = true;
+            error = null;
+          });
+          try {
+            final l = await _locationService.getCurrentLocation();
+            final address = await _locationService.getAddressFromCoordinates(
+                latitude: l.latitude!, longitude: l.longitude!);
+            if (!ctx.mounted) return;
+            lat.text = '${l.latitude}';
+            lng.text = '${l.longitude}';
+            _addressController.text = address;
+          } catch (e) {
+            error = friendlyError(e);
+          }
+          if (ctx.mounted) setDialog(() => busy = false);
+        }
+
+        Future<void> save() async {
+          final address = _addressController.text.trim();
+          final latitude = parseCoordinate(lat.text, 90);
+          final longitude = parseCoordinate(lng.text, 180);
+          setDialog(() {
+            addressError = address.isEmpty ? 'Enter your shop address' : null;
+            latError = latitude == null ? '-90 to 90' : null;
+            lngError = longitude == null ? '-180 to 180' : null;
+          });
+          if (address.isEmpty || latitude == null || longitude == null) return;
+          setDialog(() => busy = true);
+          final ok = await _save({
+            'address': address,
+            'location': {'lat': latitude, 'lng': longitude},
+          });
+          if (!ctx.mounted) return;
+          if (ok) {
+            Navigator.pop(ctx);
+          } else {
+            setDialog(() => busy = false);
+          }
+        }
+
+        return AlertDialog(
+          scrollable: true,
+          insetPadding: const EdgeInsets.all(16),
+          title: const Text('Shop Location'),
+          content: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               TextField(
                 controller: _addressController,
-                maxLines: 2,
-                style: TextStyle(color: isDarkMode ? Colors.white : Colors.black),
-                decoration: const InputDecoration(
+                minLines: 1,
+                maxLines: 3,
+                decoration: InputDecoration(
                   labelText: 'Shop Address',
-                  hintText: 'Enter your shop address',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.location_on_outlined),
+                  errorText: addressError,
+                  prefixIcon: const Icon(Icons.location_on_outlined),
                 ),
               ),
               const SizedBox(height: 16),
-              const Text(
-                'Custom Coordinates (Lat / Lng)',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-              ),
-              const SizedBox(height: 8),
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: TextField(
-                      controller: latController,
-                      keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true, signed: true),
-                      style: TextStyle(
-                          color: isDarkMode ? Colors.white : Colors.black),
-                      decoration: const InputDecoration(
-                        labelText: 'Latitude',
-                        hintText: 'e.g. 33.9946',
-                        border: OutlineInputBorder(),
+                  for (final (controller, label, message) in [
+                    (lat, 'Latitude', latError),
+                    (lng, 'Longitude', lngError),
+                  ])
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: TextField(
+                          controller: controller,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true, signed: true),
+                          decoration:
+                              InputDecoration(labelText: label, errorText: message),
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: lngController,
-                      keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true, signed: true),
-                      style: TextStyle(
-                          color: isDarkMode ? Colors.white : Colors.black),
-                      decoration: const InputDecoration(
-                        labelText: 'Longitude',
-                        hintText: 'e.g. 72.9106',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ),
                 ],
               ),
               const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton.icon(
-                  onPressed: () async {
-                    Navigator.pop(context);
-                    await _useCurrentLocation();
-                    if (mounted) {
-                      _showLocationDialog(context, isDarkMode);
-                    }
-                  },
-                  icon: const Icon(Icons.my_location, color: Colors.white),
-                  label: const Text('Use Current GPS Location'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.success,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                ),
+              ElevatedButton.icon(
+                onPressed: busy ? null : useGps,
+                icon: const Icon(Icons.my_location),
+                label: Text(busy ? 'Please wait…' : 'Use Current Location'),
               ),
+              if (error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(error!, style: const TextStyle(color: AppColors.error)),
+                ),
             ],
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('Cancel',
-                style:
-                    TextStyle(color: isDarkMode ? Colors.white70 : Colors.black87)),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              final lat = double.tryParse(latController.text.trim());
-              final lng = double.tryParse(lngController.text.trim());
-              if (lat != null && lng != null) {
-                setState(() {
-                  _pickedLocation = LatLng(lat, lng);
-                });
-              }
-              Navigator.pop(context);
-              await _saveProfile();
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              foregroundColor: Colors.white,
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
             ),
-            child: const Text('Save Location'),
-          ),
-        ],
-      ),
-    );
+            ElevatedButton(
+              onPressed: busy ? null : save,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Save'),
+            ),
+          ],
+        );
+      }),
+    ).then((_) => _loadProfileData());
   }
 
   Stream<Map<String, dynamic>> _getMechanicStats(String mechanicId) {
@@ -1160,20 +1099,8 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     const SizedBox(height: 40),
-                    CircleAvatar(
-                      radius: 50,
-                      backgroundColor: Colors.white,
-                      child: Text(
-                        displayName.isNotEmpty
-                            ? displayName[0].toUpperCase()
-                            : 'M',
-                        style: const TextStyle(
-                          fontSize: 40,
-                          color: AppColors.primary,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
+                    Avatar(
+                        image: mechanic.profileImage, name: displayName, radius: 50),
                     const SizedBox(height: 12),
                     Text(
                       displayName,
@@ -1201,13 +1128,6 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
                       padding: const EdgeInsets.all(16),
                       child: Column(
                         children: [
-                          ListTile(
-                            leading: const Icon(Icons.email,
-                                color: AppColors.secondary),
-                            title: const Text('Email'),
-                            subtitle: Text(displayEmail),
-                          ),
-                          const Divider(),
                           ListTile(
                             leading: const Icon(Icons.phone,
                                 color: AppColors.secondary),
@@ -1256,17 +1176,14 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
                             Navigator.of(context).push(
                               MaterialPageRoute(
                                 builder: (_) =>
-                                    ClientChatScreen(chatId: chatId),
+                                    ChatScreen(chatId: chatId),
                               ),
                             );
                           }
                         } catch (e) {
                           if (context.mounted) {
                             Navigator.of(context).pop();
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                  content: Text('Failed to start chat: $e')),
-                            );
+                            showError(context, e);
                           }
                         }
                       },
@@ -1292,251 +1209,10 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
     );
   }
 
-  void _showPrivacyPolicy(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Privacy Policy'),
-        content: const SingleChildScrollView(
-          child: Text(
-            'MechaLine Privacy Policy\n\n'
-            'Last Updated: January 2026\n\n'
-            '1. Information We Collect\n'
-            'We collect information you provide directly to us, including name, email, phone number, location data, shop details, and skills.\n\n'
-            '2. How We Use Your Information\n'
-            '• To provide and maintain our services\n'
-            '• To connect mechanics with clients\n'
-            '• To process transactions and send notifications\n'
-            '• To improve our app and user experience\n\n'
-            '3. Location Data\n'
-            'We collect location data to help connect you with nearby service requests and provide accurate service delivery.\n\n'
-            '4. Data Security\n'
-            'We implement security measures to protect your personal information. However, no method of transmission over the internet is 100% secure.\n\n'
-            '5. Your Rights\n'
-            'You have the right to access, update, or delete your personal information at any time.\n\n'
-            '6. Contact Us\n'
-            'For privacy concerns, contact us at privacy@mechaline.com',
-            style: TextStyle(fontSize: 14),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showHelpSupport(BuildContext context) {
-    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: isDarkMode ? const Color(0xFF1E1E1E) : Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text(
-          'Help & Support',
-          style: TextStyle(
-            color: isDarkMode ? Colors.white : Colors.black87,
-            fontWeight: FontWeight.bold,
-            fontSize: 22,
-          ),
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: AppColors.primary.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Need Help?',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: isDarkMode ? Colors.white : Colors.black87,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'We\'re here to assist you!',
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: isDarkMode ? Colors.white70 : Colors.black54,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 20),
-              _buildContactTile(
-                icon: Icons.email_rounded,
-                title: 'Email Support',
-                subtitle: 'mechalineofficalal@gmail.com',
-                isDarkMode: isDarkMode,
-              ),
-              const SizedBox(height: 12),
-              _buildContactTile(
-                icon: Icons.phone_rounded,
-                title: 'Phone Support',
-                subtitle: '+92 370 4062926',
-                isDarkMode: isDarkMode,
-              ),
-              const SizedBox(height: 12),
-              _buildContactTile(
-                icon: Icons.access_time_rounded,
-                title: 'Support Hours',
-                subtitle: 'Mon-Fri: 9AM - 6PM EST',
-                isDarkMode: isDarkMode,
-              ),
-              const SizedBox(height: 20),
-              Text(
-                'Mechanic FAQs',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: isDarkMode ? Colors.white : Colors.black87,
-                ),
-              ),
-              const SizedBox(height: 12),
-              _buildFAQItem('How do I accept service requests?', isDarkMode),
-              _buildFAQItem('Managing my availability status', isDarkMode),
-              _buildFAQItem('Payment and earnings information', isDarkMode),
-              _buildFAQItem('How to build my reputation', isDarkMode),
-              const SizedBox(height: 16),
-              Center(
-                child: Text(
-                  'Visit our website for more details.',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: AppColors.primary,
-                    fontStyle: FontStyle.italic,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-            ),
-            child: Text(
-              'Close',
-              style: TextStyle(
-                color: AppColors.primary,
-                fontWeight: FontWeight.bold,
-                fontSize: 16,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildContactTile({
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required bool isDarkMode,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: isDarkMode ? const Color(0xFF2A2A2A) : Colors.grey[50],
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: isDarkMode ? Colors.white10 : Colors.grey[200]!,
-        ),
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: AppColors.primary.withOpacity(0.1),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(icon, color: AppColors.primary, size: 24),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: isDarkMode ? Colors.white : Colors.black87,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  subtitle,
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: AppColors.primary,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFAQItem(String text, bool isDarkMode) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            margin: const EdgeInsets.only(top: 6),
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(
-              color: AppColors.primary,
-              shape: BoxShape.circle,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              text,
-              style: TextStyle(
-                fontSize: 13,
-                color: isDarkMode ? Colors.white70 : Colors.black54,
-                height: 1.4,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   void _showAbout(BuildContext context) {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        backgroundColor: Colors.white,
         title: const Text('About MechaLine',
             style: TextStyle(color: AppColors.primary)),
         content: const SingleChildScrollView(
@@ -1574,7 +1250,7 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
                 'MechaLine connects vehicle owners with skilled mechanics for on-demand automotive services.\n\n'
                 'Our mission is to make vehicle maintenance and repairs convenient, reliable, and transparent.\n\n'
                 '© 2026 MechaLine. All rights reserved.',
-                style: TextStyle(fontSize: 14, color: Colors.black),
+                style: TextStyle(fontSize: 14),
                 textAlign: TextAlign.center,
               ),
             ],
@@ -1584,74 +1260,6 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showChangePasswordDialog(
-      BuildContext context, AuthProvider authProvider) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Change Password'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'A password reset link will be sent to your email address.',
-              style: TextStyle(fontSize: 14),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              authProvider.email ?? '',
-              style: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-                color: AppColors.primary,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              final email = authProvider.email;
-              if (email == null) {
-                Navigator.pop(context);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('No email found')),
-                );
-                return;
-              }
-
-              Navigator.pop(context);
-              final success = await authProvider.resetPassword(email);
-
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      success
-                          ? 'Password reset email sent! Check your inbox.'
-                          : authProvider.error ?? 'Failed to send reset email',
-                    ),
-                    backgroundColor:
-                        success ? AppColors.primary : AppColors.error,
-                    behavior: SnackBarBehavior.floating,
-                  ),
-                );
-              }
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primary,
-            ),
-            child: const Text('Send Reset Link'),
           ),
         ],
       ),

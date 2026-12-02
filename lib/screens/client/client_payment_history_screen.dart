@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/providers/theme_provider.dart';
+import 'package:mechaline/services/db.dart';
 import 'package:mechaline/services/payment_service.dart';
 import 'package:mechaline/utils/constants.dart';
+import 'package:mechaline/utils/ui_helpers.dart';
 import 'package:intl/intl.dart';
 
 class ClientPaymentHistoryScreen extends StatefulWidget {
@@ -17,6 +19,8 @@ class ClientPaymentHistoryScreen extends StatefulWidget {
 class _ClientPaymentHistoryScreenState
     extends State<ClientPaymentHistoryScreen> {
   final PaymentService _paymentService = PaymentService();
+  late final _payments = _paymentService.getClientPaymentHistory(currentUid ?? '');
+  late final _total = _paymentService.getClientTotalSpent(currentUid ?? '');
 
   @override
   Widget build(BuildContext context) {
@@ -57,7 +61,7 @@ class _ClientPaymentHistoryScreenState
               ),
             ),
             child: FutureBuilder<double>(
-              future: _paymentService.getClientTotalSpent(clientId),
+              future: _total,
               builder: (context, snapshot) {
                 final totalSpent = snapshot.data ?? 0.0;
                 return Column(
@@ -77,7 +81,7 @@ class _ClientPaymentHistoryScreenState
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Rs ${totalSpent.toStringAsFixed(0)}',
+                      rs(totalSpent),
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 36,
@@ -93,24 +97,13 @@ class _ClientPaymentHistoryScreenState
           // Payment History List
           Expanded(
             child: StreamBuilder<List<Map<String, dynamic>>>(
-              stream: _paymentService.getClientPaymentHistory(clientId),
+              stream: _payments,
               builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const Center(child: CircularProgressIndicator());
+                if (snapshot.hasError && !snapshot.hasData) {
+                  return LoadError(snapshot.error);
                 }
-
-                if (snapshot.hasError) {
-                  return Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(Icons.error_outline,
-                            size: 48, color: AppColors.error),
-                        const SizedBox(height: 16),
-                        Text('Error: ${snapshot.error}'),
-                      ],
-                    ),
-                  );
+                if (!snapshot.hasData) {
+                  return const Center(child: CircularProgressIndicator());
                 }
 
                 final payments = snapshot.data ?? [];
@@ -185,7 +178,7 @@ class _ClientPaymentHistoryScreenState
     }
 
     final dateStr = createdAt != null
-        ? DateFormat('MMM dd, yyyy • hh:mm a').format(createdAt)
+        ? DateFormat('MMM dd, yyyy • h:mm a').format(createdAt)
         : 'Date unavailable';
 
     // Status color
@@ -250,7 +243,7 @@ class _ClientPaymentHistoryScreenState
         title: Row(
           children: [
             Text(
-              'Rs ${amount.toStringAsFixed(0)}',
+              rs(amount),
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.bold,

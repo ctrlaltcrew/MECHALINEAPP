@@ -4,9 +4,15 @@ import 'package:provider/provider.dart';
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/providers/theme_provider.dart';
 import 'package:mechaline/utils/constants.dart';
+import 'package:mechaline/utils/ui_helpers.dart';
 import 'package:mechaline/utils/app_routes.dart';
+import 'package:mechaline/services/db.dart';
 import 'package:mechaline/services/location_service.dart';
 import 'package:mechaline/screens/client/client_payment_history_screen.dart';
+import 'package:mechaline/screens/client/client_service_history_screen.dart';
+import 'package:mechaline/screens/common/info_screens.dart';
+import 'package:mechaline/services/profile_data.dart';
+import 'package:mechaline/widgets/reset_password_dialog.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:mechaline/services/payment_service.dart';
 import 'package:mechaline/services/service_request_service.dart';
@@ -21,21 +27,19 @@ class ClientProfileScreen extends StatefulWidget {
 }
 
 class _ClientProfileScreenState extends State<ClientProfileScreen> {
-  final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
   final _phoneController = TextEditingController();
   final _addressController = TextEditingController();
-  final _vehicleMakeController = TextEditingController();
-  final _vehicleModelController = TextEditingController();
-  final _vehicleYearController = TextEditingController();
   bool _notificationsEnabled = true;
-  LatLng? _pickedLocation;
   final LocationService _locationService = LocationService();
-  File? _profileImage;
+  File? _newPhoto; // being uploaded
+  Stream<Map<String, dynamic>>? _stats;
 
   @override
   void initState() {
     super.initState();
+    final uid = Provider.of<AuthProvider>(context, listen: false).uid;
+    if (uid != null) _stats = live(() => _getClientStats(uid));
     _loadProfileData();
   }
 
@@ -44,126 +48,53 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
     _nameController.dispose();
     _phoneController.dispose();
     _addressController.dispose();
-    _vehicleMakeController.dispose();
-    _vehicleModelController.dispose();
-    _vehicleYearController.dispose();
     super.dispose();
   }
 
-  void _loadProfileData() async {
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-
-    // Refresh profile from Firestore
-    await authProvider.refreshUserProfile();
-
-    if (authProvider.userProfile != null) {
-      final profile = authProvider.userProfile!;
-      setState(() {
-        if (profile['name'] != null)
-          _nameController.text = profile['name'].toString();
-        if (profile['phone'] != null)
-          _phoneController.text = profile['phone'].toString();
-        if (profile['address'] != null)
-          _addressController.text = profile['address'].toString();
-        if (profile['vehicle_make'] != null)
-          _vehicleMakeController.text = profile['vehicle_make'].toString();
-        if (profile['vehicle_model'] != null)
-          _vehicleModelController.text = profile['vehicle_model'].toString();
-        if (profile['vehicle_year'] != null)
-          _vehicleYearController.text = profile['vehicle_year'].toString();
-        if (profile['notifications_enabled'] != null)
-          _notificationsEnabled = profile['notifications_enabled'] == true;
-
-        final locMap = profile['location'];
-        if (locMap is Map<String, dynamic> &&
-            locMap['lat'] != null &&
-            locMap['lng'] != null) {
-          final lat = double.tryParse(locMap['lat'].toString()) ?? 0.0;
-          final lng = double.tryParse(locMap['lng'].toString()) ?? 0.0;
-          if (lat != 0.0 || lng != 0.0) {
-            _pickedLocation = LatLng(lat, lng);
-          }
-        }
-      });
+  Future<void> _loadProfileData() async {
+    final auth = Provider.of<AuthProvider>(context, listen: false);
+    try {
+      await auth.refreshUserProfile();
+    } catch (e) {
+      debugPrint('Profile not refreshed: $e');
     }
+    final profile = auth.userProfile;
+    if (!mounted || profile == null) return;
+    setState(() {
+      _nameController.text = '${profile['name'] ?? ''}';
+      _phoneController.text = '${profile['phone'] ?? ''}';
+      _addressController.text = '${profile['address'] ?? ''}';
+      _notificationsEnabled = profile['notifications_enabled'] != false;
+    });
   }
 
   Future<void> _pickImage() async {
-    final picker = ImagePicker();
-    final pickedFile =
-        await picker.pickImage(source: ImageSource.gallery, imageQuality: 70);
-    if (pickedFile != null) {
-      setState(() {
-        _profileImage = File(pickedFile.path);
-      });
+    if (_newPhoto != null) return;
+    try {
+      final picked = await ImagePicker()
+          .pickImage(source: ImageSource.gallery, imageQuality: 70, maxWidth: 800);
+      if (picked == null || !mounted) return;
+      setState(() => _newPhoto = File(picked.path));
+      final auth = Provider.of<AuthProvider>(context, listen: false);
+      await uploadProfilePhoto(_newPhoto!);
+      await auth.refreshUserProfile();
+      if (mounted) showMessage(context, 'Photo saved');
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _newPhoto = null);
     }
   }
 
-  Future<void> _useCurrentLocation() async {
+  /// Saves and says so. False when it failed.
+  Future<bool> _save(Map<String, dynamic> updates) async {
     try {
-      final locData = await _locationService.getCurrentLocation();
-      final lat = locData.latitude!;
-      final lng = locData.longitude!;
-      final address = await _locationService.getAddressFromCoordinates(
-          latitude: lat, longitude: lng);
-      setState(() {
-        _pickedLocation = LatLng(lat, lng);
-        _addressController.text = address;
-      });
+      await Provider.of<AuthProvider>(context, listen: false).updateProfile(updates);
+      if (mounted) showMessage(context, 'Profile updated');
+      return true;
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Unable to fetch location: $e')));
-      }
-    }
-  }
-
-  Future<void> _saveProfile() async {
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    try {
-      final updates = <String, dynamic>{
-        if (_nameController.text.isNotEmpty)
-          'name': _nameController.text.trim(),
-        if (_phoneController.text.isNotEmpty)
-          'phone': _phoneController.text.trim(),
-        if (_addressController.text.isNotEmpty)
-          'address': _addressController.text.trim(),
-        if (_vehicleMakeController.text.isNotEmpty)
-          'vehicle_make': _vehicleMakeController.text.trim(),
-        if (_vehicleModelController.text.isNotEmpty)
-          'vehicle_model': _vehicleModelController.text.trim(),
-        if (_vehicleYearController.text.isNotEmpty)
-          'vehicle_year': _vehicleYearController.text.trim(),
-        if (_pickedLocation != null)
-          'location': {
-            'lat': _pickedLocation!.latitude,
-            'lng': _pickedLocation!.longitude
-          },
-        'notifications_enabled': _notificationsEnabled,
-        'user_type': 'client',
-      };
-
-      await authProvider.updateProfile(updates);
-
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Profile updated successfully!'),
-            backgroundColor: AppColors.primary,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to save: $e'),
-            backgroundColor: AppColors.error,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
+      if (mounted) showError(context, e);
+      return false;
     }
   }
 
@@ -176,10 +107,10 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
     final profile = authProvider.userProfile;
     final displayName = profile?['name']?.toString() ??
         authProvider.displayName ??
-        'Ali Hamza';
-    final displayEmail = authProvider.email ?? 'alihamza@gmail.com';
+        '';
+    final displayEmail = authProvider.email ?? '';
     final uid = authProvider.uid;
-    final profileImgUrl = profile?['profileImage'] ?? profile?['avatar'] as String?;
+    final profileImgUrl = profile?['profile_image'] as String?;
 
     return Scaffold(
       backgroundColor: isDarkMode ? AppColors.darkBackground : const Color(0xFFF7F7F7),
@@ -215,28 +146,15 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                 width: 2,
                               ),
                             ),
-                            child: CircleAvatar(
-                              radius: 52,
-                              backgroundColor: const Color(0xFF2C3E50),
-                              backgroundImage: _profileImage != null
-                                  ? FileImage(_profileImage!)
-                                  : (profileImgUrl != null && profileImgUrl.isNotEmpty
-                                      ? NetworkImage(profileImgUrl) as ImageProvider
-                                      : null),
-                              child: (_profileImage == null &&
-                                      (profileImgUrl == null || profileImgUrl.isEmpty))
-                                  ? Text(
-                                      displayName.isNotEmpty
-                                          ? displayName[0].toUpperCase()
-                                          : 'A',
-                                      style: const TextStyle(
-                                        fontSize: 40,
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    )
-                                  : null,
-                            ),
+                            child: _newPhoto != null
+                                ? CircleAvatar(
+                                    radius: 52,
+                                    backgroundImage: FileImage(_newPhoto!),
+                                    child: const CircularProgressIndicator(
+                                        color: Colors.white),
+                                  )
+                                : Avatar(
+                                    image: profileImgUrl, name: displayName, radius: 52),
                           ),
                           Positioned(
                             bottom: 2,
@@ -289,7 +207,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
               // 3. Quick Stats Bar
               if (uid != null)
                 StreamBuilder<Map<String, dynamic>>(
-                  stream: _getClientStats(uid),
+                  stream: _stats,
                   builder: (context, snapshot) {
                     final stats = snapshot.data ??
                         {
@@ -317,7 +235,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                             child: InkWell(
                               onTap: () {
                                 HapticFeedback.lightImpact();
-                                _showActiveRequestsDialog(context, isDarkMode);
+                                _open(const ClientServiceHistoryScreen());
                               },
                               child: _buildStatItem(
                                 Icons.pending_actions,
@@ -336,7 +254,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                               },
                               child: _buildStatItem(
                                 Icons.account_balance_wallet_outlined,
-                                'Rs ${stats['totalSpent'].toStringAsFixed(0)}',
+                                rs(stats['totalSpent']),
                                 'Total Spent',
                                 isDarkMode,
                               ),
@@ -387,15 +305,17 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                     trailing: Switch(
                       value: _notificationsEnabled,
                       activeColor: AppColors.primary,
-                      onChanged: (val) {
+                      onChanged: (val) async {
                         setState(() => _notificationsEnabled = val);
-                        _saveProfile();
+                        if (!await _save({'notifications_enabled': val}) && mounted) {
+                          setState(() => _notificationsEnabled = !val);
+                        }
                       },
                     ),
                   ),
                   _buildGroupedListTile(
-                    icon: Icons.g_translate_rounded,
-                    title: 'Languages',
+                    icon: Icons.location_on_outlined,
+                    title: 'Location & Address',
                     isDarkMode: isDarkMode,
                     showDivider: false,
                     onTap: () {
@@ -419,12 +339,12 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                 isDarkMode: isDarkMode,
                 children: [
                   _buildGroupedListTile(
-                    icon: Icons.assignment_outlined,
-                    title: 'About Us',
+                    icon: Icons.help_outline,
+                    title: 'Help & Support',
                     isDarkMode: isDarkMode,
                     onTap: () {
                       HapticFeedback.lightImpact();
-                      _showHelpSupport();
+                      _open(const HelpSupportScreen());
                     },
                   ),
                   _buildGroupedListTile(
@@ -433,24 +353,25 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                     isDarkMode: isDarkMode,
                     onTap: () {
                       HapticFeedback.lightImpact();
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) =>
-                              const ClientPaymentHistoryScreen(),
-                        ),
-                      );
+                      _open(const ClientServiceHistoryScreen());
                     },
                   ),
                   _buildGroupedListTile(
-                    icon: Icons.settings_outlined,
-                    title: 'Settings',
+                    icon: Icons.receipt_long_outlined,
+                    title: 'Payment History',
+                    isDarkMode: isDarkMode,
+                    onTap: () => _open(const ClientPaymentHistoryScreen()),
+                  ),
+                  _buildGroupedListTile(
+                    icon: Icons.dark_mode_outlined,
+                    title: 'Dark Mode',
                     isDarkMode: isDarkMode,
                     showDivider: false,
-                    onTap: () {
-                      HapticFeedback.lightImpact();
-                      themeProvider.toggleTheme();
-                    },
+                    trailing: Switch(
+                      value: isDarkMode,
+                      activeColor: AppColors.primary,
+                      onChanged: (_) => themeProvider.toggleTheme(),
+                    ),
                   ),
                 ],
               ),
@@ -490,6 +411,9 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
     );
   }
 
+  void _open(Widget screen) =>
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
+
   // --- UI HELPER WIDGETS ---
 
   Widget _buildTopProfileHeader(BuildContext context, bool isDarkMode) {
@@ -498,27 +422,15 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        InkWell(
-          onTap: () {
-            if (Navigator.of(context).canPop()) {
-              Navigator.of(context).pop();
-            }
-          },
-          borderRadius: BorderRadius.circular(20),
-          child: Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: isDarkMode ? const Color(0xFF2C2C2E) : const Color(0xFFEFEFEF),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              Icons.chevron_left,
-              size: 24,
-              color: isDarkMode ? Colors.white : const Color(0xFF1E1E1E),
-            ),
-          ),
-        ),
+        // Nothing to go back to when shown as a tab.
+        if (Navigator.of(context).canPop())
+          IconButton.filledTonal(
+            tooltip: 'Back',
+            onPressed: () => Navigator.of(context).pop(),
+            icon: const Icon(Icons.chevron_left),
+          )
+        else
+          const SizedBox(width: 48),
         Text(
           'My Profile',
           style: TextStyle(
@@ -684,201 +596,178 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
   // --- DIALOG HELPER METHODS ---
 
   void _showEditDialog(BuildContext context, bool isDarkMode) {
+    String? nameError, phoneErr;
+    var saving = false;
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: isDarkMode ? const Color(0xFF2C2C2E) : Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text(
-          'Edit Profile',
-          style: TextStyle(color: isDarkMode ? Colors.white : Colors.black),
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: _nameController,
-                style: TextStyle(color: isDarkMode ? Colors.white : Colors.black),
-                decoration: InputDecoration(
-                  labelText: 'Full Name',
-                  prefixIcon: const Icon(Icons.person),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
+      builder: (_) => StatefulBuilder(
+        builder: (ctx, setDialog) => AlertDialog(
+          title: const Text('Edit Profile'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: _nameController,
+                  decoration: InputDecoration(
+                    labelText: 'Full Name',
+                    errorText: nameError,
+                    prefixIcon: const Icon(Icons.person),
                   ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: _phoneController,
-                keyboardType: TextInputType.phone,
-                style: TextStyle(color: isDarkMode ? Colors.white : Colors.black),
-                decoration: InputDecoration(
-                  labelText: 'Phone Number',
-                  prefixIcon: const Icon(Icons.phone),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _phoneController,
+                  keyboardType: TextInputType.phone,
+                  decoration: InputDecoration(
+                    labelText: 'Phone Number',
+                    errorText: phoneErr,
+                    prefixIcon: const Icon(Icons.phone),
                   ),
                 ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(context);
-              _saveProfile();
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              foregroundColor: Colors.white,
+              ],
             ),
-            child: const Text('Save'),
           ),
-        ],
-      ),
-    );
-  }
-
-  void _showSecurityDialog(BuildContext context, bool isDarkMode) {
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final email = authProvider.email ?? '';
-
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: isDarkMode ? const Color(0xFF2C2C2E) : Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text(
-          'Passwords & Security',
-          style: TextStyle(
-            color: isDarkMode ? Colors.white : Colors.black,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Your account is secured via Firebase Authentication.',
-              style: TextStyle(
-                fontSize: 14,
-                color: isDarkMode ? Colors.white70 : Colors.black87,
-              ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
             ),
-            const SizedBox(height: 16),
-            ElevatedButton.icon(
-              onPressed: () async {
-                if (email.isNotEmpty) {
-                  try {
-                    if (!await authProvider.resetPassword(email)) {
-                      throw Exception(authProvider.error ?? 'Could not send email');
-                    }
-                    if (context.mounted) {
-                      Navigator.pop(context);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('Password reset email sent to $email'),
-                          backgroundColor: AppColors.success,
-                        ),
-                      );
-                    }
-                  } catch (e) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('Error: $e'),
-                          backgroundColor: AppColors.error,
-                        ),
-                      );
-                    }
-                  }
-                }
-              },
-              icon: const Icon(Icons.lock_reset),
-              label: const Text('Reset Password via Email'),
+            ElevatedButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      final name = _nameController.text.trim();
+                      final phone = _phoneController.text.trim();
+                      setDialog(() {
+                        nameError = name.isEmpty ? 'Name can\'t be empty' : null;
+                        phoneErr = isValidPhone(phone) ? null : phoneError;
+                      });
+                      if (nameError != null || phoneErr != null) return;
+                      setDialog(() => saving = true);
+                      final ok = await _save({'name': name, 'phone': phone});
+                      if (!ctx.mounted) return;
+                      if (ok) {
+                        Navigator.pop(ctx);
+                      } else {
+                        setDialog(() => saving = false);
+                      }
+                    },
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.primary,
                 foregroundColor: Colors.white,
               ),
+              child: const Text('Save'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
-          ),
-        ],
       ),
-    );
+    ).then((_) => _resetFields());
   }
 
+  /// Back to the saved values after a dialog was cancelled.
+  void _resetFields() {
+    if (!mounted) return;
+    final profile = Provider.of<AuthProvider>(context, listen: false).userProfile;
+    _nameController.text = '${profile?['name'] ?? ''}';
+    _phoneController.text = '${profile?['phone'] ?? ''}';
+    _addressController.text = '${profile?['address'] ?? ''}';
+  }
+
+  void _showSecurityDialog(BuildContext context, bool isDarkMode) => showResetPassword(
+      context, Provider.of<AuthProvider>(context, listen: false).email ?? '');
+
   void _showLocationDialog(BuildContext context, bool isDarkMode) {
+    LatLng? position;
+    String? positionText; // the address that belongs to [position]
+    String? error;
+    var busy = false;
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: isDarkMode ? const Color(0xFF2C2C2E) : Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text(
-          'Update Location & Address',
-          style: TextStyle(color: isDarkMode ? Colors.white : Colors.black),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: _addressController,
-              maxLines: 2,
-              style: TextStyle(color: isDarkMode ? Colors.white : Colors.black),
-              decoration: InputDecoration(
-                labelText: 'Address',
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
+      builder: (_) => StatefulBuilder(builder: (ctx, setDialog) {
+        Future<void> run(Future<void> Function() work) async {
+          setDialog(() {
+            busy = true;
+            error = null;
+          });
+          try {
+            await work();
+          } catch (e) {
+            error = friendlyError(e);
+          }
+          if (ctx.mounted) setDialog(() => busy = false);
+        }
+
+        return AlertDialog(
+          title: const Text('Location & Address'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: _addressController,
+                  maxLines: 3,
+                  minLines: 1,
+                  decoration: InputDecoration(
+                    labelText: 'Address',
+                    errorText: error,
+                    errorMaxLines: 3,
+                    prefixIcon: const Icon(Icons.location_on),
+                  ),
                 ),
-                prefixIcon: const Icon(Icons.location_on),
-              ),
+                const SizedBox(height: 20),
+                ElevatedButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () => run(() async {
+                            final l = await _locationService.getCurrentLocation();
+                            final address =
+                                await _locationService.getAddressFromCoordinates(
+                                    latitude: l.latitude!, longitude: l.longitude!);
+                            position = LatLng(l.latitude!, l.longitude!);
+                            positionText = address;
+                            if (ctx.mounted) _addressController.text = address;
+                          }),
+                  icon: const Icon(Icons.my_location),
+                  label: Text(busy ? 'Please wait…' : 'Use Current Location'),
+                ),
+              ],
             ),
-            const SizedBox(height: 20),
-            ElevatedButton.icon(
-              onPressed: () {
-                Navigator.pop(context);
-                _useCurrentLocation();
-              },
-              icon: const Icon(Icons.my_location),
-              label: const Text('Use Current Location'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: busy
+                  ? null
+                  : () => run(() async {
+                        final address = _addressController.text.trim();
+                        if (address.isEmpty) {
+                          error = 'Enter an address';
+                          return;
+                        }
+                        final at = address == positionText
+                            ? position
+                            : await _locationService.findAddress(address);
+                        final ok = await _save({
+                          'address': address,
+                          if (at != null)
+                            'location': {'lat': at.latitude, 'lng': at.longitude},
+                        });
+                        if (ok && ctx.mounted) Navigator.pop(ctx);
+                      }),
               style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.success,
+                backgroundColor: AppColors.primary,
                 foregroundColor: Colors.white,
               ),
+              child: const Text('Save'),
             ),
           ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(context);
-              _saveProfile();
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
+        );
+      }),
+    ).then((_) => _resetFields());
   }
 
   Future<void> _handleLogout(BuildContext context, AuthProvider authProvider) async {
@@ -961,209 +850,6 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
     });
   }
 
-  void _showHelpSupport() {
-    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: isDarkMode ? const Color(0xFF1E1E1E) : Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text(
-          'Help & Support',
-          style: TextStyle(
-            color: isDarkMode ? Colors.white : Colors.black87,
-            fontWeight: FontWeight.bold,
-            fontSize: 22,
-          ),
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Need Help?',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: isDarkMode ? Colors.white : Colors.black87,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'We\'re here to assist you!',
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: isDarkMode ? Colors.white70 : Colors.black54,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 20),
-              _buildContactTile(
-                icon: Icons.email_rounded,
-                title: 'Email Support',
-                subtitle: 'mechalineofficalal@gmail.com',
-                isDarkMode: isDarkMode,
-              ),
-              const SizedBox(height: 12),
-              _buildContactTile(
-                icon: Icons.phone_rounded,
-                title: 'Phone Support',
-                subtitle: '+92 370 4062926',
-                isDarkMode: isDarkMode,
-              ),
-              const SizedBox(height: 12),
-              _buildContactTile(
-                icon: Icons.access_time_rounded,
-                title: 'Support Hours',
-                subtitle: 'Mon-Fri: 9AM - 6PM EST',
-                isDarkMode: isDarkMode,
-              ),
-              const SizedBox(height: 20),
-              Text(
-                'FAQs',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: isDarkMode ? Colors.white : Colors.black87,
-                ),
-              ),
-              const SizedBox(height: 12),
-              _buildFAQItem('How do I request a service?', isDarkMode),
-              _buildFAQItem('How do I cancel a request?', isDarkMode),
-              _buildFAQItem('Payment and pricing information', isDarkMode),
-              _buildFAQItem('How to rate a mechanic', isDarkMode),
-              const SizedBox(height: 16),
-              const Center(
-                child: Text(
-                  'Visit our website for more details.',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: AppColors.primary,
-                    fontStyle: FontStyle.italic,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-            ),
-            child: const Text(
-              'Close',
-              style: TextStyle(
-                color: AppColors.primary,
-                fontWeight: FontWeight.bold,
-                fontSize: 16,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildContactTile({
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required bool isDarkMode,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: isDarkMode ? const Color(0xFF2A2A2A) : Colors.grey[50],
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: isDarkMode ? Colors.white10 : Colors.grey[200]!,
-        ),
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: AppColors.primary.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(icon, color: AppColors.primary, size: 24),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: isDarkMode ? Colors.white : Colors.black87,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  subtitle,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: AppColors.primary,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFAQItem(String text, bool isDarkMode) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            margin: const EdgeInsets.only(top: 6),
-            width: 6,
-            height: 6,
-            decoration: const BoxDecoration(
-              color: AppColors.primary,
-              shape: BoxShape.circle,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              text,
-              style: TextStyle(
-                fontSize: 13,
-                color: isDarkMode ? Colors.white70 : Colors.black54,
-                height: 1.4,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   void _showSpendingBreakdownDialog(BuildContext context, bool isDarkMode) {
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
     final uid = authProvider.uid;
@@ -1202,25 +888,25 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                 children: [
                   _buildSpendingRow(
                     'Today',
-                    'Rs ${breakdown['today'].toStringAsFixed(2)}',
+                    rs(breakdown['today']),
                     isDarkMode,
                   ),
                   const Divider(height: 20),
                   _buildSpendingRow(
                     'Yesterday',
-                    'Rs ${breakdown['yesterday'].toStringAsFixed(2)}',
+                    rs(breakdown['yesterday']),
                     isDarkMode,
                   ),
                   const Divider(height: 20),
                   _buildSpendingRow(
                     'Last 7 Days',
-                    'Rs ${breakdown['lastWeek'].toStringAsFixed(2)}',
+                    rs(breakdown['lastWeek']),
                     isDarkMode,
                   ),
                   const Divider(height: 20),
                   _buildSpendingRow(
                     'Last 30 Days',
-                    'Rs ${breakdown['lastMonth'].toStringAsFixed(2)}',
+                    rs(breakdown['lastMonth']),
                     isDarkMode,
                   ),
                 ],
@@ -1255,138 +941,6 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
     );
   }
 
-  void _showActiveRequestsDialog(BuildContext context, bool isDarkMode) {
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final uid = authProvider.uid;
-
-    if (uid == null) return;
-
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: isDarkMode ? const Color(0xFF2A2A2A) : Colors.white,
-        title: Text(
-          'Active Requests',
-          style: TextStyle(
-            color: isDarkMode ? Colors.white : Colors.black,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        content: StreamBuilder<List<Map<String, dynamic>>>(
-          stream: ServiceRequestService().watchRequests(
-              clientId: uid, statuses: ['pending', ...activeJobStatuses]),
-          builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(child: CircularProgressIndicator());
-            }
-
-            if (snapshot.data?.isEmpty ?? true) {
-              return Text(
-                'No active requests',
-                style: TextStyle(
-                  color: isDarkMode ? Colors.grey[400] : Colors.grey,
-                ),
-              );
-            }
-
-            return SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: snapshot.data!.map((data) {
-                  final String docId = data['id'];
-                  final status = data['status'] ?? 'pending';
-                  final serviceType = data['service_type'] ?? 'Service';
-                  final mechanicName =
-                      data['mechanic_name'] ?? 'Pending Assignment';
-
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: isDarkMode ? Colors.grey[800] : Colors.grey[100],
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: AppColors.primary.withValues(alpha: 0.3),
-                        ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            serviceType,
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: isDarkMode ? Colors.white : Colors.black,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Mechanic: $mechanicName',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color:
-                                  isDarkMode ? Colors.grey[400] : Colors.grey,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color:
-                                      _getStatusColor(status).withValues(alpha: 0.2),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  status.replaceAll('_', ' ').toUpperCase(),
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.bold,
-                                    color: _getStatusColor(status),
-                                  ),
-                                ),
-                              ),
-                              const Spacer(),
-                              if (status != 'in_progress')
-                                TextButton.icon(
-                                  onPressed: () {
-                                    Navigator.pop(context);
-                                    _confirmCancelRequest(docId, serviceType);
-                                  },
-                                  icon: const Icon(Icons.close, size: 16),
-                                  label: const Text('Cancel'),
-                                  style: TextButton.styleFrom(
-                                    foregroundColor: AppColors.error,
-                                    padding: EdgeInsets.zero,
-                                    minimumSize: const Size(0, 30),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
-            );
-          },
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildSpendingRow(String label, String amount, bool isDarkMode) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1408,23 +962,6 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
         ),
       ],
     );
-  }
-
-  Color _getStatusColor(String status) {
-    switch (status.toLowerCase()) {
-      case 'pending':
-        return Colors.orange;
-      case 'accepted':
-        return AppColors.primary;
-      case 'on_the_way':
-      case 'arrived':
-      case 'in_progress':
-        return Colors.blue;
-      case 'completed':
-        return AppColors.success;
-      default:
-        return Colors.grey;
-    }
   }
 
   Stream<Map<String, dynamic>> _getSpendingBreakdown(String clientId) {
@@ -1482,62 +1019,5 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
         'lastMonth': lastMonthSpent,
       };
     });
-  }
-
-  void _confirmCancelRequest(String requestId, String serviceType) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Cancel Request'),
-        content: Text(
-          'Are you sure you want to cancel this $serviceType request? This action cannot be undone.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Keep Request'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(context);
-              _cancelServiceRequest(requestId);
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.error,
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('Cancel Request'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _cancelServiceRequest(String requestId) async {
-    try {
-      await ServiceRequestService().updateRequestFields(
-          requestId, {'status': 'cancelled', 'cancelled_by': 'client'},
-          stampField: 'cancelled_at');
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Request cancelled successfully'),
-            backgroundColor: AppColors.error,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to cancel request: $e'),
-            backgroundColor: AppColors.error,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    }
   }
 }

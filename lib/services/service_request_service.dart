@@ -13,6 +13,7 @@ class ServiceRequestService {
   ServiceRequest _model(Map<String, dynamic> r) {
     final m = row(r);
     if (m['client'] is Map<String, dynamic>) m['client'] = appProfile(m['client']);
+    if (m['mechanic'] is Map<String, dynamic>) m['mechanic'] = appProfile(m['mechanic']);
     return ServiceRequest.fromMap(m, m['id'].toString());
   }
 
@@ -26,28 +27,32 @@ class ServiceRequestService {
     String? mechanicId,
     List<String>? statuses,
   }) {
-    final base = db.from('service_requests').stream(primaryKey: ['id']);
-    final Stream<List<Map<String, dynamic>>> s = clientId != null
-        ? base.eq('client_id', clientId)
-        : mechanicId != null
-            ? base.eq('mechanic_id', mechanicId)
-            : statuses != null
-                ? base.inFilter('status', statuses)
-                : base;
-    return s.map((list) => rows(list)
+    Stream<List<Map<String, dynamic>>> open() {
+      final base = db.from('service_requests').stream(primaryKey: ['id']);
+      return clientId != null
+          ? base.eq('client_id', clientId)
+          : mechanicId != null
+              ? base.eq('mechanic_id', mechanicId)
+              : statuses != null
+                  ? base.inFilter('status', statuses)
+                  : base;
+    }
+
+    return live(open).map((list) => rows(list)
         .where((r) =>
             (clientId == null || r['client_id'] == clientId) &&
             (mechanicId == null || r['mechanic_id'] == mechanicId) &&
             (statuses == null || statuses.contains(r['status'])))
-        .toList());
+        .toList()
+      ..sort((a, b) => (b['created_at'] as DateTime).compareTo(a['created_at'] as DateTime)));
   }
 
   /// Live single request, null if deleted.
-  Stream<Map<String, dynamic>?> watchRequest(String requestId) => db
+  Stream<Map<String, dynamic>?> watchRequest(String requestId) => live(() => db
       .from('service_requests')
       .stream(primaryKey: ['id'])
       .eq('id', requestId)
-      .map((l) => l.isEmpty ? null : row(l.first));
+      .map((l) => l.isEmpty ? null : row(l.first)));
 
   /// Updates fields on a request. [stampField] (e.g. 'cancelled_at') is set to now.
   Future<void> updateRequestFields(String requestId, Map<String, dynamic> fields,
@@ -66,8 +71,9 @@ class ServiceRequestService {
     final res = await db
         .from('service_requests')
         .select()
-        .eq('status', 'active')
-        .eq('client_id', uid);
+        .inFilter('status', ['pending', ...activeJobStatuses])
+        .eq('client_id', uid)
+        .order('created_at', ascending: false);
     return res.map(_model).toList();
   }
 
@@ -80,20 +86,36 @@ class ServiceRequestService {
         .from('service_requests')
         .select('*, client:profiles!service_requests_client_id_fkey(*)')
         .eq('mechanic_id', uid)
-        .inFilter('status', activeJobStatuses);
+        .inFilter('status', activeJobStatuses)
+        .order('accepted_at', ascending: true);
     return res.map(_model).toList();
+  }
+
+  /// The mechanic's finished jobs with the client, newest first; live.
+  Stream<List<ServiceRequest>> watchMechanicHistory() {
+    final uid = requireUid();
+    return watchRequests(mechanicId: uid, statuses: ['completed']).asyncMap((_) async {
+      final res = await db
+          .from('service_requests')
+          .select('*, client:profiles!service_requests_client_id_fkey(*)')
+          .eq('mechanic_id', uid)
+          .eq('status', 'completed')
+          .order('completed_at', ascending: false);
+      return res.map(_model).toList();
+    });
   }
 
   // -------------------------
   // History
   // -------------------------
+  /// All of the client's requests with the mechanic, newest first.
   Future<List<ServiceRequest>> getServiceHistory() async {
     final uid = requireUid();
     final res = await db
         .from('service_requests')
-        .select()
+        .select('*, mechanic:profiles!service_requests_mechanic_id_fkey(*)')
         .eq('client_id', uid)
-        .eq('status', 'completed');
+        .order('created_at', ascending: false);
     return res.map(_model).toList();
   }
 
@@ -219,11 +241,7 @@ class ServiceRequestService {
   // -------------------------
   /// Open jobs within the radius of the mechanic's *shop* plus direct requests
   /// to them. Empty for pending or unavailable mechanics (decided by the database).
-  Future<List<ServiceRequest>> getNearbyServiceRequests({
-    required double latitude,
-    required double longitude,
-    double radiusKm = 30.0,
-  }) async {
+  Future<List<ServiceRequest>> getNearbyServiceRequests({double radiusKm = 30.0}) async {
     final res = await db.rpc('nearby_requests',
         params: {'p_radius_km': radiusKm.clamp(0, 30)}) as List;
     return res.map((r) => _model(Map<String, dynamic>.from(r as Map))).toList();

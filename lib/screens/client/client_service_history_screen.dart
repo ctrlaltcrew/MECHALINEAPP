@@ -1,12 +1,49 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
-import 'package:mechaline/providers/auth_provider.dart';
-import 'package:mechaline/services/service_request_service.dart';
-import 'package:mechaline/utils/constants.dart';
 import 'package:intl/intl.dart';
 import 'package:mechaline/models/service_request.dart';
+import 'package:mechaline/screens/client/client_active_request_screen.dart';
 import 'package:mechaline/screens/client/client_review_screen.dart';
+import 'package:mechaline/services/db.dart';
+import 'package:mechaline/services/service_request_service.dart';
+import 'package:mechaline/utils/constants.dart';
+import 'package:mechaline/utils/ui_helpers.dart';
 
+/// The database refuses to cancel once the mechanic has arrived.
+bool canCancel(String status) => ['pending', 'accepted', 'on_the_way'].contains(status);
+
+/// Asks, then cancels. True when the request was cancelled.
+Future<bool> cancelRequest(BuildContext context, ServiceRequest request) async {
+  final yes = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Cancel Request'),
+      content: Text('Cancel "${request.title}"? This can\'t be undone.'),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep Request')),
+        ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.error, foregroundColor: Colors.white),
+            child: const Text('Cancel Request')),
+      ],
+    ),
+  );
+  if (yes != true) return false;
+  try {
+    await ServiceRequestService().updateRequestFields(
+        request.id, {'status': 'cancelled', 'cancelled_by': 'client'},
+        stampField: 'cancelled_at');
+    if (context.mounted) showMessage(context, 'Request cancelled');
+    return true;
+  } catch (e) {
+    if (context.mounted) showError(context, e);
+    return false;
+  }
+}
+
+/// All of the client's requests, open and finished.
 class ClientServiceHistoryScreen extends StatefulWidget {
   const ClientServiceHistoryScreen({super.key});
 
@@ -17,216 +54,149 @@ class ClientServiceHistoryScreen extends StatefulWidget {
 
 class _ClientServiceHistoryScreenState
     extends State<ClientServiceHistoryScreen> {
-  bool _isLoading = true;
-  List<ServiceRequest> _historyRequests = [];
+  List<ServiceRequest>? _requests;
+  Object? _error;
+  StreamSubscription? _changes;
 
   @override
   void initState() {
     super.initState();
-    _loadHistory();
-  }
-
-  Future<void> _loadHistory() async {
-    final auth = Provider.of<AuthProvider>(context, listen: false);
-    final uid = auth.uid;
+    _load();
+    final uid = currentUid;
     if (uid != null) {
-      final requests = await ServiceRequestService().getServiceHistory();
-      setState(() {
-        _historyRequests = requests; // ✅ already ServiceRequest objects
-        _isLoading = false;
-      });
+      _changes = ServiceRequestService()
+          .watchRequests(clientId: uid)
+          .skip(1) // the first event is the list just loaded
+          .listen((_) => _load(), onError: (_) {});
     }
   }
 
   @override
+  void dispose() {
+    _changes?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final requests = await ServiceRequestService().getServiceHistory();
+      if (mounted) {
+        setState(() {
+          _requests = requests;
+          _error = null;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e);
+    }
+  }
+
+  Future<void> _open(Widget screen) async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
+    if (mounted) _load();
+  }
+
+  static Color _color(String status) => switch (status) {
+        'pending' => Colors.orange[800]!,
+        'completed' => Colors.green[700]!,
+        'cancelled' => Colors.red[700]!,
+        _ => Colors.blue[700]!,
+      };
+
+  @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
+    final requests = _requests;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text("Service History"),
-        centerTitle: true,
-      ),
-      body: _isLoading
-          ? const Center(
-              child: CircularProgressIndicator(color: AppColors.primary))
-          : _historyRequests.isEmpty
-              ? _buildEmptyState(isDark)
-              : _buildHistoryList(isDark),
-    );
-  }
-
-  Widget _buildEmptyState(bool isDark) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.history,
-              size: 70, color: isDark ? Colors.white30 : Colors.black26),
-          const SizedBox(height: 16),
-          Text("No service history yet",
-              style: TextStyle(
-                  fontSize: 16,
-                  color: isDark ? Colors.white70 : Colors.black54)),
-          const SizedBox(height: 8),
-          Text("Completed services will appear here",
-              style: TextStyle(
-                  fontSize: 14,
-                  color: isDark ? Colors.white60 : Colors.black45)),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildHistoryList(bool isDark) {
-    return ListView.builder(
-      padding: const EdgeInsets.all(16),
-      itemCount: _historyRequests.length,
-      itemBuilder: (context, index) {
-        final request = _historyRequests[index];
-
-        return Card(
-          margin: const EdgeInsets.only(bottom: 12),
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          elevation: 2,
-          color: isDark ? Colors.grey[850] : Colors.white,
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Title + Date
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(request.title,
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 16,
-                          color: isDark ? Colors.white : Colors.black,
-                        )),
-                    Text(DateFormat('MMM dd, yyyy').format(request.createdAt),
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: isDark ? Colors.white60 : Colors.black45,
-                        )),
-                  ],
-                ),
-                const SizedBox(height: 6),
-
-                // Description
-                Text(request.description,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: isDark ? Colors.white70 : Colors.black54,
-                    )),
-                const SizedBox(height: 10),
-
-                // Mechanic name
-                Row(
-                  children: [
-                    Icon(Icons.build,
-                        size: 16,
-                        color: isDark ? Colors.white60 : Colors.black45),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child:
-                          Text("Mechanic: ${request.mechanic?.name ?? 'N/A'}",
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: isDark ? Colors.white60 : Colors.black45,
-                              )),
+      appBar: AppBar(title: const Text('My Bookings'), centerTitle: true),
+      body: requests == null
+          ? (_error != null
+              ? LoadError(_error, onRetry: () {
+                  setState(() => _error = null);
+                  _load();
+                })
+              : const Center(
+                  child: CircularProgressIndicator(color: AppColors.primary)))
+          : RefreshIndicator(
+              onRefresh: _load,
+              child: requests.isEmpty
+                  ? ListView(children: const [
+                      SizedBox(height: 160),
+                      Icon(Icons.history, size: 70, color: Colors.grey),
+                      SizedBox(height: 16),
+                      Center(child: Text('No bookings yet')),
+                    ])
+                  : ListView.builder(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: requests.length,
+                      itemBuilder: (_, i) => _card(requests[i]),
                     ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-
-                // Cost
-                Row(
-                  children: [
-                    Icon(Icons.attach_money,
-                        size: 16,
-                        color: isDark ? Colors.white60 : Colors.black45),
-                    const SizedBox(width: 6),
-                    Text(
-                      "Cost: ${request.finalCost != null ? 'Rs ${request.finalCost!.toStringAsFixed(2)}' : 'N/A'}",
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: isDark ? Colors.white60 : Colors.black45,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-
-                // Status and Review Button
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text("Status: ${request.status.toUpperCase()}",
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 12,
-                          color: request.status == "completed"
-                              ? AppColors.success
-                              : AppColors.accent,
-                        )),
-
-                    // Show review button for completed jobs that haven't been reviewed
-                    if (request.status == "completed" && !request.reviewed)
-                      ElevatedButton.icon(
-                        onPressed: () async {
-                          final reviewed = await Navigator.push<bool>(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => ClientReviewScreen(
-                                serviceRequest: request,
-                              ),
-                            ),
-                          );
-
-                          // Reload history if review was submitted
-                          if (reviewed == true && mounted) {
-                            _loadHistory();
-                          }
-                        },
-                        icon: const Icon(Icons.star, size: 16),
-                        label: const Text('Review',
-                            style: TextStyle(fontSize: 12)),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primary,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 6),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                        ),
-                      )
-                    else if (request.status == "completed" && request.reviewed)
-                      Row(
-                        children: [
-                          Icon(Icons.check_circle,
-                              size: 16, color: AppColors.success),
-                          const SizedBox(width: 4),
-                          Text('Reviewed',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: AppColors.success,
-                                fontWeight: FontWeight.w500,
-                              )),
-                        ],
-                      ),
-                  ],
-                )
-              ],
             ),
+    );
+  }
+
+  Widget _card(ServiceRequest r) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final grey = TextStyle(fontSize: 13, color: isDark ? Colors.white70 : Colors.black54);
+    final mechanic = r.mechanic?.shopName?.isNotEmpty == true
+        ? r.mechanic!.shopName!
+        : r.mechanic?.name ?? r.targetMechanicName ?? 'Not assigned';
+    return Card(
+      key: ValueKey(r.id),
+      margin: const EdgeInsets.only(bottom: 12),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      color: isDark ? AppColors.darkCard : Colors.white,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => _open(ClientActiveRequestScreen(requestId: r.id)),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(r.title,
+                  style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                      color: isDark ? Colors.white : Colors.black)),
+              const SizedBox(height: 6),
+              Text('Mechanic: $mechanic', style: grey),
+              Text(DateFormat('d MMM yyyy, h:mm a').format(r.createdAt), style: grey),
+              if (r.finalCost != null) Text('Paid: ${rs(r.finalCost)}', style: grey),
+              const SizedBox(height: 10),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                        color: _color(r.status), borderRadius: BorderRadius.circular(6)),
+                    child: Text(statusLabel(r.status).toUpperCase(),
+                        style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white)),
+                  ),
+                  if (canCancel(r.status))
+                    TextButton(
+                        onPressed: () async {
+                          if (await cancelRequest(context, r)) _load();
+                        },
+                        child: const Text('Cancel')),
+                  if (r.status == 'completed' && !r.reviewed)
+                    TextButton.icon(
+                        onPressed: () => _open(ClientReviewScreen(serviceRequest: r)),
+                        icon: const Icon(Icons.star, size: 18),
+                        label: const Text('Review')),
+                  if (r.status == 'completed' && r.reviewed)
+                    Text('Reviewed ✓', style: grey),
+                ],
+              ),
+            ],
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }

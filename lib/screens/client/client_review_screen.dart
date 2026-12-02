@@ -4,11 +4,16 @@ import 'package:provider/provider.dart';
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/models/service_request.dart';
 import 'package:mechaline/utils/constants.dart';
+import 'package:mechaline/utils/ui_helpers.dart';
 
 class ClientReviewScreen extends StatefulWidget {
   final ServiceRequest serviceRequest;
 
-  const ClientReviewScreen({super.key, required this.serviceRequest});
+  /// For requests loaded without their mechanic's profile.
+  final String? mechanicName;
+
+  const ClientReviewScreen(
+      {super.key, required this.serviceRequest, this.mechanicName});
 
   @override
   State<ClientReviewScreen> createState() => _ClientReviewScreenState();
@@ -17,6 +22,9 @@ class ClientReviewScreen extends StatefulWidget {
 class _ClientReviewScreenState extends State<ClientReviewScreen> {
   final _commentController = TextEditingController();
   double _rating = 0;
+
+  String get _mechanicName =>
+      widget.serviceRequest.mechanic?.name ?? widget.mechanicName ?? 'Mechanic';
   bool _isSubmitting = false;
 
   @override
@@ -27,22 +35,12 @@ class _ClientReviewScreenState extends State<ClientReviewScreen> {
 
   Future<void> _submitReview() async {
     if (_rating == 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please select a rating'),
-          backgroundColor: AppColors.error,
-        ),
-      );
+      showMessage(context, 'Please select a rating', error: true);
       return;
     }
 
     if (_commentController.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please write a comment'),
-          backgroundColor: AppColors.error,
-        ),
-      );
+      showMessage(context, 'Please write a comment', error: true);
       return;
     }
 
@@ -60,28 +58,18 @@ class _ClientReviewScreenState extends State<ClientReviewScreen> {
         clientId: uid,
         clientName: userName,
         mechanicId: widget.serviceRequest.mechanicId ?? '',
-        mechanicName: widget.serviceRequest.mechanic?.name ?? 'Mechanic',
+        mechanicName: _mechanicName,
         rating: _rating,
         comment: _commentController.text.trim(),
       );
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Review submitted successfully!'),
-            backgroundColor: AppColors.primary,
-          ),
-        );
+        showMessage(context, 'Review sent. Thank you!');
         Navigator.pop(context, true); // Return true to indicate success
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to submit review: $e'),
-            backgroundColor: AppColors.error,
-          ),
-        );
+        showError(context, e);
       }
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
@@ -111,28 +99,14 @@ class _ClientReviewScreenState extends State<ClientReviewScreen> {
                 padding: const EdgeInsets.all(16),
                 child: Row(
                   children: [
-                    CircleAvatar(
-                      radius: 30,
-                      backgroundColor: AppColors.primary,
-                      child: Text(
-                        widget.serviceRequest.mechanic?.name
-                                .substring(0, 1)
-                                .toUpperCase() ??
-                            'M',
-                        style: const TextStyle(
-                          fontSize: 24,
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
+                    Avatar(name: _mechanicName, radius: 30),
                     const SizedBox(width: 16),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            widget.serviceRequest.mechanic?.name ?? 'Mechanic',
+                            _mechanicName,
                             style: const TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.bold,
@@ -170,6 +144,7 @@ class _ClientReviewScreenState extends State<ClientReviewScreen> {
                 children: List.generate(5, (index) {
                   return IconButton(
                     iconSize: 48,
+                    tooltip: '${index + 1} ${index == 0 ? 'star' : 'stars'}',
                     onPressed: () {
                       setState(() {
                         _rating = (index + 1).toDouble();

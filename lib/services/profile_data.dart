@@ -1,14 +1,19 @@
+import 'dart:io';
+import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions;
 import 'package:mechaline/services/db.dart';
 
 /// Columns of `profiles` the app may write (the database rejects protected ones).
 const _profileColumns = {
-  'name', 'email', 'phone', 'whatsapp', 'city', 'gender', 'address', 'bio',
+  'name', 'phone', 'whatsapp', 'city', 'gender', 'address', 'bio',
   'profile_image', 'shop_name', 'latitude', 'longitude', 'skills',
   'experience_years', 'offers_cargo', 'kyc_completed', 'max_distance_km',
   'is_available', 'last_seen', 'vehicle_type', 'vehicle_make', 'vehicle_model',
   'vehicle_year', 'notifications_enabled', 'price_list',
 };
 const _privateColumns = {'cnic', 'license_number', 'dob'};
+
+/// Kept by the server, readable only by the owner and admins.
+const _privateReadOnly = {'email', 'total_spent', 'total_earnings'};
 
 /// A profile row in the shape screens already use: `location` map, `is_online`.
 Map<String, dynamic> appProfile(Map<String, dynamic> r, [Map<String, dynamic>? private]) {
@@ -22,7 +27,7 @@ Map<String, dynamic> appProfile(Map<String, dynamic> r, [Map<String, dynamic>? p
   p['is_online'] = seen is DateTime && DateTime.now().difference(seen).inMinutes < 10;
   p['uid'] = p['id'];
   if (private != null) {
-    for (final k in _privateColumns) {
+    for (final k in {..._privateColumns, ..._privateReadOnly}) {
       p[k] = private[k];
     }
   }
@@ -73,8 +78,36 @@ Future<Map<String, dynamic>?> fetchProfile(String id, {bool withPrivate = false}
   return appProfile(r, priv ?? (withPrivate ? {} : null));
 }
 
-Stream<Map<String, dynamic>?> watchProfile(String id) => db
+Stream<Map<String, dynamic>?> watchProfile(String id) => live(() => db
     .from('profiles')
     .stream(primaryKey: ['id'])
     .eq('id', id)
-    .map((l) => l.isEmpty ? null : appProfile(l.first));
+    .map((l) => l.isEmpty ? null : appProfile(l.first)));
+
+/// Uploads the signed-in user's profile photo and returns its path, which is
+/// what `profile_image` stores. A new name each time, so no phone shows an old
+/// cached picture.
+Future<String> uploadProfilePhoto(File file) async {
+  final id = requireUid();
+  final folder = db.storage.from(storageBucket);
+  final path = 'profile_images/$id/${DateTime.now().millisecondsSinceEpoch}.jpg';
+  final old = (await db.from('profiles').select('profile_image').eq('id', id).maybeSingle())
+      ?['profile_image'] as String?;
+  await folder.upload(path, file);
+  await db.from('profiles').update({'profile_image': path}).eq('id', id);
+  if (old != null && old.startsWith('profile_images/$id/')) {
+    try {
+      await folder.remove([old]);
+    } catch (_) {} // an unused old photo is harmless
+  }
+  return path;
+}
+
+/// Uploads the signed-in mechanic's CNIC photos for the admin to check.
+Future<void> uploadCnicPhotos(File front, File back) async {
+  final id = requireUid();
+  final folder = db.storage.from(storageBucket);
+  const replace = FileOptions(upsert: true);
+  await folder.upload('cnic/$id/front.jpg', front, fileOptions: replace);
+  await folder.upload('cnic/$id/back.jpg', back, fileOptions: replace);
+}

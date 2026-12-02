@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -12,12 +13,11 @@ import 'package:mechaline/screens/auth/login_screen.dart';
 import 'package:mechaline/screens/auth/register_screen.dart';
 import 'package:mechaline/screens/client/client_dashboard_screen.dart';
 import 'package:mechaline/screens/client/client_profile_screen.dart';
-import 'package:mechaline/screens/client/client_chat_screen.dart';
+import 'package:mechaline/screens/common/chat_screen.dart';
 import 'package:mechaline/screens/client/client_active_request_screen.dart';
 import 'package:mechaline/screens/mechanic/mechanic_active_job_screen.dart';
 import 'package:mechaline/screens/mechanic/mechanic_dashboard_screen.dart';
 import 'package:mechaline/screens/mechanic/mechanic_profile_screen.dart';
-import 'package:mechaline/models/service_request.dart';
 import 'package:mechaline/models/user.dart' as app_models;
 import 'package:mechaline/utils/app_routes.dart';
 import 'package:mechaline/utils/constants.dart';
@@ -63,7 +63,7 @@ Future<void> _openPush(Map<String, dynamic> data) async {
   final type = data['type'];
   if (type == 'message' && data['chat_id'] != null) {
     nav.push(MaterialPageRoute(
-        builder: (_) => ClientChatScreen(chatId: data['chat_id'] as String)));
+        builder: (_) => ChatScreen(chatId: data['chat_id'] as String)));
     return;
   }
   if (data['request_id'] == null || type == 'new_job' || type == 'job_taken') {
@@ -72,11 +72,11 @@ Future<void> _openPush(Map<String, dynamic> data) async {
   final me = await db.from('profiles').select('user_type').eq('id', uid).maybeSingle();
   if (me?['user_type'] == AppConstants.userTypeMechanic) {
     nav.push(MaterialPageRoute(
-        builder: (_) => Scaffold(
-            appBar: AppBar(title: const Text('Active Job')),
-            body: const MechanicActiveJobScreen())));
+        builder: (_) => const MechanicActiveJobPage()));
   } else {
-    nav.push(MaterialPageRoute(builder: (_) => const ClientActiveRequestScreen()));
+    nav.push(MaterialPageRoute(
+        builder: (_) =>
+            ClientActiveRequestScreen(requestId: data['request_id'] as String)));
   }
 }
 
@@ -89,8 +89,6 @@ class MyApp extends StatelessWidget {
       providers: [
         ChangeNotifierProvider(create: (_) => AuthProvider()),
         ChangeNotifierProvider(create: (_) => ThemeProvider()),
-        // Removed LocationProvider, ServiceProvider, ChatProvider
-        // If you want Firebase wrappers for these, we’ll re‑implement them later
       ],
       child: Consumer<ThemeProvider>(
         builder: (context, themeProvider, child) {
@@ -205,7 +203,13 @@ class MyApp extends StatelessWidget {
             themeMode:
                 themeProvider.isDarkMode ? ThemeMode.dark : ThemeMode.light,
             navigatorKey: _navigatorKey,
-            builder: (context, child) => _PasswordRecoveryListener(child: child!),
+            // For screens without an app bar; dark headers set their own.
+            builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+              value: themeProvider.isDarkMode
+                  ? SystemUiOverlayStyle.light
+                  : SystemUiOverlayStyle.dark,
+              child: _PasswordRecoveryListener(child: child!),
+            ),
             home: const SplashScreen(),
             onGenerateRoute: _generateRoute,
           );
@@ -224,17 +228,6 @@ class MyApp extends StatelessWidget {
         return MaterialPageRoute(builder: (_) => const ClientDashboardScreen());
       case AppRoutes.clientProfile:
         return MaterialPageRoute(builder: (_) => const ClientProfileScreen());
-      case AppRoutes.clientChat:
-        return MaterialPageRoute(
-          builder: (_) => ClientChatScreen(
-            serviceRequest: settings.arguments is ServiceRequest
-                ? settings.arguments as ServiceRequest
-                : null,
-            chatId: settings.arguments is String
-                ? settings.arguments as String
-                : null,
-          ),
-        );
       case AppRoutes.mechanicDashboard:
         return MaterialPageRoute(
             builder: (_) => const MechanicDashboardScreen());
@@ -282,6 +275,7 @@ class _PasswordRecoveryListenerState extends State<_PasswordRecoveryListener> {
     if (ctx == null) return;
     final controller = TextEditingController();
     String? error;
+    var saved = false;
     await showDialog<void>(
       context: ctx,
       barrierDismissible: false,
@@ -302,9 +296,8 @@ class _PasswordRecoveryListenerState extends State<_PasswordRecoveryListener> {
                 }
                 final auth = Provider.of<AuthProvider>(dialogCtx, listen: false);
                 if (await auth.setNewPassword(controller.text)) {
+                  saved = true;
                   if (dialogCtx.mounted) Navigator.of(dialogCtx).pop();
-                  ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
-                      const SnackBar(content: Text('Password updated')));
                 } else {
                   setLocal(() => error = auth.error ?? 'Could not update password');
                 }
@@ -315,6 +308,10 @@ class _PasswordRecoveryListenerState extends State<_PasswordRecoveryListener> {
         ),
       ),
     );
+    if (!saved) return;
+    // Signed in now: go to the home screen wherever the reset was started.
+    _navigatorKey.currentState?.pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const SplashScreen()), (_) => false);
   }
 
   @override

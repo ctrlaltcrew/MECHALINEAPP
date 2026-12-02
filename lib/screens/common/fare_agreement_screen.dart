@@ -6,6 +6,7 @@ import 'package:mechaline/models/fare.dart';
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/utils/constants.dart';
 import 'package:mechaline/utils/fare_calculator.dart';
+import 'package:mechaline/utils/ui_helpers.dart';
 
 class FareAgreementScreen extends StatefulWidget {
   final ServiceRequest serviceRequest;
@@ -28,12 +29,8 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
   Fare? _currentFare;
   double? _suggestedFare;
   double? _distanceInKm;
-  Map<String, double>? _fareBreakdown;
 
-  bool get _isAmountEditable =>
-      _currentFare == null ||
-      (widget.isMechanic && !_currentFare!.mechanicConfirmed) ||
-      (!widget.isMechanic && !_currentFare!.clientConfirmed);
+  bool get _isAmountEditable => _currentFare?.isBothConfirmed != true;
 
   @override
   void initState() {
@@ -53,10 +50,10 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
     try {
       final fare = await FareService().getFareForRequest(widget.serviceRequest.id);
 
-      if (fare != null) {
+      if (fare != null && mounted) {
         setState(() {
           _currentFare = fare;
-          _amountController.text = fare.amount.toString();
+          _amountController.text = fare.amount.toStringAsFixed(0);
           _descriptionController.text = fare.description;
         });
       }
@@ -94,7 +91,6 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
         if (mounted) {
           setState(() {
             _suggestedFare = breakdown['total'];
-            _fareBreakdown = breakdown;
           });
         }
       }
@@ -106,25 +102,19 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
   void _increaseFare(int amount) {
     if (!_isAmountEditable) return;
     final current = int.tryParse(_amountController.text) ?? 0;
-    setState(() {
-      _amountController.text = (current + amount).toString();
-    });
+    _amountController.text = (current + amount).clamp(0, maxAmount).toString();
   }
 
   Future<void> _submitFare() async {
-    final amount = double.tryParse(_amountController.text);
-    if (amount == null || amount <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a valid fare amount')),
-      );
+    final amount = parseAmount(_amountController.text);
+    if (amount == null) {
+      showMessage(context, amountError, error: true);
       return;
     }
 
     final description = _descriptionController.text.trim();
     if (description.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please describe the work')),
-      );
+      showMessage(context, 'Please describe the work', error: true);
       return;
     }
 
@@ -140,10 +130,10 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
           ? uid
           : (widget.serviceRequest.mechanicId ?? _currentFare?.mechanicId);
       final clientId = widget.isMechanic
-          ? (widget.serviceRequest.clientId ?? _currentFare?.clientId)
+          ? (widget.serviceRequest.clientId)
           : uid;
 
-      if (mechanicId == null || clientId == null) {
+      if (mechanicId == null) {
         throw Exception('Missing mechanic or client ID');
       }
 
@@ -160,28 +150,15 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
       await _loadFare();
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _currentFare!.isBothConfirmed
-                  ? '✅ Fare confirmed! Both parties agreed.'
-                  : '✅ Your confirmation recorded!',
-            ),
-            backgroundColor: AppColors.primary,
-            duration: const Duration(seconds: 3),
-          ),
-        );
+        showMessage(
+            context,
+            _currentFare?.isBothConfirmed == true
+                ? 'Price agreed'
+                : 'Price sent. Waiting for the other side to agree.');
         Navigator.pop(context);
       }
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error: $e'),
-            backgroundColor: AppColors.error,
-          ),
-        );
-      }
+      if (mounted) showError(context, e);
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
@@ -189,8 +166,14 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.grey[50],
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final text = isDark ? Colors.white : Colors.black87;
+    final card = isDark ? AppColors.darkCard : Colors.white;
+    // While saving, Back would close this screen and then the one behind it.
+    return PopScope(
+      canPop: !_isSubmitting,
+      child: Scaffold(
+      backgroundColor: isDark ? AppColors.darkBackground : Colors.grey[50],
       extendBodyBehindAppBar: true,
       appBar: AppBar(
         title: Text(
@@ -231,7 +214,7 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
                   width: MediaQuery.of(context).size.width * 0.88,
                   padding: const EdgeInsets.all(20),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: card,
                     borderRadius: BorderRadius.circular(25),
                     boxShadow: [
                       BoxShadow(
@@ -263,10 +246,10 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
                           children: [
                             Text(
                               widget.serviceRequest.title,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 20,
                                 fontWeight: FontWeight.bold,
-                                color: Colors.black87,
+                                color: text,
                               ),
                             ),
                             const SizedBox(height: 4),
@@ -274,7 +257,7 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
                               widget.serviceRequest.description,
                               style: TextStyle(
                                 fontSize: 14,
-                                color: Colors.grey[600],
+                                color: isDark ? Colors.white70 : Colors.grey[600],
                               ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -323,14 +306,14 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
                             style: TextStyle(
                               fontWeight: FontWeight.bold,
                               color: _currentFare!.isBothConfirmed
-                                  ? Colors.green
-                                  : Colors.orange,
+                                  ? Colors.green[800]
+                                  : Colors.orange[900],
                             ),
                           ),
                           const SizedBox(height: 8),
                           Text(
                             'Mechanic: ${_currentFare!.mechanicConfirmed ? '✓' : '✗'} | Client: ${_currentFare!.clientConfirmed ? '✓' : '✗'}',
-                            style: const TextStyle(fontSize: 12),
+                            style: const TextStyle(fontSize: 12, color: Colors.black87),
                           ),
                         ],
                       ),
@@ -369,7 +352,7 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
                           ),
                           const SizedBox(height: 12),
                           Text(
-                            'Rs ${_suggestedFare!.toStringAsFixed(0)}',
+                            rs(_suggestedFare),
                             style: const TextStyle(
                               fontSize: 28,
                               fontWeight: FontWeight.bold,
@@ -402,7 +385,7 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
                   ],
 
                   // Your Fare Offer
-                  const Text(
+                  Text(
                     'Your Fare Offer',
                     style: TextStyle(
                       fontSize: 18,
@@ -413,8 +396,8 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
                   const SizedBox(height: 12),
                   TextField(
                     controller: _amountController,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
+                    keyboardType: TextInputType.number,
+                    inputFormatters: moneyInput,
                     textAlign: TextAlign.center,
                     enabled: _isAmountEditable,
                     style: const TextStyle(
@@ -430,7 +413,7 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
                         fontWeight: FontWeight.w600,
                       ),
                       filled: true,
-                      fillColor: Colors.white,
+                      fillColor: card,
                       contentPadding: const EdgeInsets.all(20),
                       focusedBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(20),
@@ -440,12 +423,12 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
                       enabledBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(20),
                         borderSide:
-                            BorderSide(color: Colors.grey[200]!, width: 1),
+                            BorderSide(color: isDark ? AppColors.darkBorder : Colors.grey[300]!, width: 1),
                       ),
                       disabledBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(20),
                         borderSide:
-                            BorderSide(color: Colors.grey[200]!, width: 1),
+                            BorderSide(color: isDark ? AppColors.darkBorder : Colors.grey[300]!, width: 1),
                       ),
                     ),
                   ),
@@ -463,7 +446,7 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
 
                   const SizedBox(height: 32),
 
-                  const Text(
+                  Text(
                     'Work Description',
                     style: TextStyle(
                       fontSize: 18,
@@ -477,11 +460,12 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
                     maxLines: 4,
                     maxLength: 200,
                     enabled: _isAmountEditable,
+                    style: TextStyle(color: text),
                     decoration: InputDecoration(
                       hintText: 'Describe the work to be done...',
                       hintStyle: TextStyle(color: Colors.grey[400]),
                       filled: true,
-                      fillColor: Colors.white,
+                      fillColor: card,
                       contentPadding: const EdgeInsets.all(20),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(16),
@@ -494,7 +478,7 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
                       enabledBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(16),
                         borderSide:
-                            BorderSide(color: Colors.grey[200]!, width: 1),
+                            BorderSide(color: isDark ? AppColors.darkBorder : Colors.grey[300]!, width: 1),
                       ),
                       counterText: '',
                     ),
@@ -551,13 +535,16 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
           ),
         ],
       ),
+      ),
     );
   }
 
   Widget _buildFareChip(int value) {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: Theme.of(context).brightness == Brightness.dark
+            ? AppColors.darkCard
+            : Colors.white,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.primary.withOpacity(0.3)),
       ),
@@ -578,34 +565,6 @@ class _FareAgreementScreenState extends State<FareAgreementScreen> {
             ),
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildBreakdownRow(String label, double amount,
-      {bool isBold = false}) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
-              color: isBold ? Colors.black : Colors.grey[700],
-            ),
-          ),
-          Text(
-            'Rs ${amount.toStringAsFixed(0)}',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
-              color: isBold ? Colors.blue : Colors.grey[700],
-            ),
-          ),
-        ],
       ),
     );
   }

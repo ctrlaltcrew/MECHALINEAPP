@@ -14,8 +14,11 @@ import 'package:mechaline/models/service_request.dart';
 import 'package:mechaline/screens/mechanic/mechanic_profile_screen.dart';
 import 'package:mechaline/screens/mechanic/mechanic_service_history_screen.dart';
 import 'package:mechaline/screens/mechanic/mechanic_active_job_screen.dart';
-import 'package:mechaline/screens/mechanic/mechanic_chats_list_screen.dart';
+import 'package:mechaline/screens/common/chats_list_screen.dart';
+import 'package:mechaline/screens/mechanic/kyc_onboarding_screen.dart';
+import 'package:mechaline/services/location_service.dart';
 import 'package:mechaline/utils/constants.dart';
+import 'package:mechaline/utils/ui_helpers.dart';
 import 'package:mechaline/widgets/mechanic_bottom_nav.dart';
 
 class MechanicDashboardScreen extends StatefulWidget {
@@ -27,13 +30,16 @@ class MechanicDashboardScreen extends StatefulWidget {
 }
 
 class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
-  GoogleMapController? _mapController;
   int _currentIndex = 0;
 
   final ServiceRequestService _serviceRequestService = ServiceRequestService();
   List<ServiceRequest> _activeRequests = [];
   ServiceRequest? _currentRequest;
   bool _isLoading = true;
+  Object? _loadError;
+  LatLng? _shop; // where the shop is, for distances
+  bool _isAvailable = true;
+  bool _accepting = false;
   StreamSubscription? _pendingJobsSub;
   Timer? _heartbeat;
   Timer? _jobsRefresh;
@@ -51,8 +57,8 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
         .watchRequests(statuses: ['pending'])
         .skip(1)
         .listen((_) {
-      if (mounted) _loadActiveRequests();
-    });
+      if (mounted) _loadActiveRequests(silent: true);
+    }, onError: (_) {});
     // A job another mechanic takes is hidden from this one by RLS, so no
     // realtime event arrives. The server's "job_taken" push removes it at
     // once; the quiet reload is the fallback when a push is missed.
@@ -106,7 +112,8 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
           content: TextField(
             controller: controller,
             autofocus: true,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            keyboardType: TextInputType.number,
+            inputFormatters: moneyInput,
             decoration: InputDecoration(
               prefixText: 'Rs ',
               hintText: 'e.g. 2500',
@@ -119,9 +126,9 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
                 child: const Text('Cancel')),
             ElevatedButton(
               onPressed: () {
-                final v = double.tryParse(controller.text.trim());
-                if (v == null || v <= 0) {
-                  setDialogState(() => error = 'Enter a price above 0');
+                final v = parseAmount(controller.text);
+                if (v == null) {
+                  setDialogState(() => error = amountError);
                   return;
                 }
                 Navigator.pop(context, v);
@@ -145,39 +152,43 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
 
   Future<void> _loadActiveRequests({bool silent = false}) async {
     final auth = Provider.of<AuthProvider>(context, listen: false);
-    if (!silent) setState(() => _isLoading = true);
+    if (!silent) {
+      setState(() => _isLoading = _activeRequests.isEmpty && _currentRequest == null);
+    }
     try {
       // First check if mechanic has any active jobs
       final activeJobs = await _serviceRequestService.getMechanicActiveJobs();
 
       if (activeJobs.isNotEmpty) {
         // Mechanic has active jobs
-        if (!mounted || (silent && _sameJobs(activeJobs))) return;
+        if (!mounted ||
+            (silent && _currentRequest != null && _sameJobs(activeJobs))) {
+          return;
+        }
         setState(() {
           _activeRequests = activeJobs;
           _currentRequest = activeJobs.first;
+          _loadError = null;
           _isLoading = false;
         });
         return;
       }
 
-      // Jobs are matched against the shop location set in the profile,
-      // not the mechanic's GPS. No shop location → only direct requests show.
+      // Jobs are matched by the database against the shop location set in the
+      // profile, not the mechanic's GPS. No shop location → only direct requests.
       final uid = auth.uid;
-      final userDoc = uid == null ? null : await auth.getUserById(uid);
-      final shop = userDoc?['location'];
-      final latitude = shop is Map
-          ? double.tryParse('${shop['lat'] ?? shop['latitude']}') ?? 0.0
-          : 0.0;
-      final longitude = shop is Map
-          ? double.tryParse('${shop['lng'] ?? shop['longitude']}') ?? 0.0
-          : 0.0;
-
-      final requests = await _serviceRequestService.getNearbyServiceRequests(
-        latitude: latitude,
-        longitude: longitude,
-        radiusKm: 30.0,
-      );
+      final me = uid == null ? null : await auth.getUserById(uid);
+      final shop = me?['location'] as Map?;
+      final nextShop = shop == null ? null : LatLng(shop['lat'], shop['lng']);
+      final available = me?['is_available'] != false;
+      // An admin approved (or rejected) us since the profile was loaded.
+      if (me != null &&
+          me['approval_status'] != auth.userProfile?['approval_status']) {
+        await auth.refreshUserProfile();
+      }
+      final requests =
+          await _serviceRequestService.getNearbyServiceRequests(radiusKm: 30.0);
+      if (available != _isAvailable || nextShop != _shop) silent = false;
 
       if (!mounted || (silent && _currentRequest == null && _sameJobs(requests))) {
         return;
@@ -185,14 +196,16 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
       setState(() {
         _activeRequests = requests;
         _currentRequest = null; // No active job yet
+        _shop = nextShop;
+        _isAvailable = available;
+        _loadError = null;
         _isLoading = false;
       });
     } catch (e) {
       debugPrint('Error loading active requests: $e');
       if (!mounted || silent) return; // keep the list on a failed quiet refresh
       setState(() {
-        _activeRequests = [];
-        _currentRequest = null;
+        _loadError = e;
         _isLoading = false;
       });
     }
@@ -210,30 +223,11 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
       canPop: false,
       onPopInvoked: (didPop) async {
         if (didPop) return;
-        // Show confirmation dialog before exiting app
-        final shouldExit = await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('Exit App'),
-            content: const Text('Do you want to exit MechaLine?'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('Cancel'),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('Exit'),
-              ),
-            ],
-          ),
-        );
-        if (shouldExit == true && context.mounted) {
-          Navigator.of(context).pop();
-        }
+        await confirmExit(context);
       },
       child: Scaffold(
-        appBar: AppBar(
+        // Chats has a header of its own
+        appBar: _currentIndex == 2 ? null : AppBar(
           automaticallyImplyLeading: false,
           title: Text(_getAppBarTitle()),
           actions: [
@@ -242,42 +236,11 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
               onPressed: () => themeProvider.toggleTheme(),
             ),
             IconButton(
-              icon: CircleAvatar(
-                radius: 16,
-                backgroundColor: AppColors.primary.withOpacity(0.1),
-                backgroundImage: authProvider.photoUrl != null
-                    ? NetworkImage(authProvider.photoUrl!)
-                    : authProvider.userProfile?['profile_image_url'] != null
-                        ? NetworkImage(
-                            authProvider.userProfile!['profile_image_url'])
-                        : null,
-                child: (authProvider.photoUrl == null &&
-                        authProvider.userProfile?['profile_image_url'] == null)
-                    ? Text(
-                        authProvider.userProfile?['name']
-                                    ?.toString()
-                                    .isNotEmpty ==
-                                true
-                            ? authProvider.userProfile!['name']
-                                .toString()[0]
-                                .toUpperCase()
-                            : authProvider.displayName
-                                        ?.isNotEmpty ==
-                                    true
-                                ? authProvider.displayName![0]
-                                    .toUpperCase()
-                                : authProvider
-                                            .email?.isNotEmpty ==
-                                        true
-                                    ? authProvider.email![0]
-                                        .toUpperCase()
-                                    : 'M',
-                        style: const TextStyle(
-                            color: AppColors.primary,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 16),
-                      )
-                    : null,
+              tooltip: 'Profile',
+              icon: Avatar(
+                image: authProvider.userProfile?['profile_image'] ?? authProvider.photoUrl,
+                name: authProvider.userProfile?['name'] ?? authProvider.displayName,
+                radius: 18,
               ),
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute(
@@ -289,7 +252,10 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
         body: _buildBody(hasActiveJob),
         bottomNavigationBar: MechanicBottomNav(
           currentIndex: _currentIndex,
-          onTap: (index) => setState(() => _currentIndex = index),
+          onTap: (index) {
+            setState(() => _currentIndex = index);
+            if (index == 0) _loadActiveRequests(silent: true);
+          },
         ),
       ),
     );
@@ -320,11 +286,11 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
       case 1:
         return const MechanicActiveJobScreen();
       case 2:
-        return const MechanicChatsListScreen();
+        return const ChatsListScreen();
       case 3:
         return const MechanicServiceHistoryScreen();
       case 4:
-        return const MechanicProfileScreen();
+        return const MechanicProfileScreen(embedded: true);
       default:
         return const Center(child: Text('Page not found'));
     }
@@ -338,6 +304,7 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
     final profile = authProvider.userProfile;
     final approvalStatus = profile?['approval_status'] ?? 'approved';
     final isPending = approvalStatus == 'pending';
+    final needsDetails = profile?['kyc_completed'] != true;
 
     if (isPending) {
       return Center(
@@ -370,7 +337,9 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
               ),
               const SizedBox(height: 12),
               Text(
-                'Your mechanic profile is currently pending admin verification. You will be able to view and accept customer requests within 30km once approved by an admin.',
+                needsDetails
+                    ? 'Tell us about your workshop and add your CNIC photos, so an admin can approve you.'
+                    : 'Your mechanic profile is currently pending admin verification. You will be able to view and accept customer requests within 30km once approved by an admin.',
                 style: TextStyle(
                   fontSize: 14,
                   color: isDarkMode ? Colors.white70 : Colors.black54,
@@ -380,11 +349,12 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
               ),
               const SizedBox(height: 24),
               ElevatedButton.icon(
-                onPressed: () {
-                  setState(() => _currentIndex = 4); // Switch to Profile tab
-                },
+                onPressed: needsDetails
+                    ? () => Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => const KycOnboardingScreen()))
+                    : () => setState(() => _currentIndex = 4), // Profile tab
                 icon: const Icon(Icons.person, color: Colors.white),
-                label: const Text('View Profile & Status'),
+                label: Text(needsDetails ? 'Complete Your Details' : 'View Profile & Status'),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.primary,
                   foregroundColor: Colors.white,
@@ -404,7 +374,35 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
       return const Center(
           child: CircularProgressIndicator(color: AppColors.primary));
 
+    if (_loadError != null && _activeRequests.isEmpty) {
+      return LoadError(_loadError, onRetry: _loadActiveRequests);
+    }
+
+    if (_currentRequest != null) {
+      final job = _currentRequest!;
+      return ListView(padding: const EdgeInsets.all(16), children: [
+        Card(
+          child: ListTile(
+            contentPadding: const EdgeInsets.all(16),
+            leading: const Icon(Icons.build_circle, color: AppColors.primary, size: 36),
+            title: Text('Your active job: ${job.title}',
+                maxLines: 2, overflow: TextOverflow.ellipsis),
+            subtitle: Text('${job.client?.name ?? 'Client'}\n${statusLabel(job.status)}'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => setState(() => _currentIndex = 1),
+          ),
+        ),
+        const Padding(
+          padding: EdgeInsets.all(16),
+          child: Text('New jobs show up here when this one is finished.',
+              textAlign: TextAlign.center),
+        ),
+      ]);
+    }
+
     if (_activeRequests.isEmpty) {
+      final offline = !_isAvailable;
+      final noShop = _shop == null;
       return Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -412,17 +410,28 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
             Icon(Icons.work_outline,
                 size: 48, color: isDarkMode ? Colors.white30 : Colors.black12),
             const SizedBox(height: 16),
-            Text('No available jobs',
+            Text(offline ? 'You are offline' : 'No available jobs',
                 style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.bold,
                     color: isDarkMode ? Colors.white70 : Colors.black54)),
             const SizedBox(height: 8),
-            Text('Check back later for new service requests within 30km',
+            Text(
+                offline
+                    ? 'Turn on "Available" in your profile to get jobs.'
+                    : noShop
+                        ? 'Set your shop location in your profile to see jobs near you.'
+                        : 'Check back later for new service requests within 30km',
                 style: TextStyle(
                     fontSize: 14,
                     color: isDarkMode ? Colors.white60 : Colors.black45),
                 textAlign: TextAlign.center),
+            if (offline || noShop) ...[
+              const SizedBox(height: 16),
+              ElevatedButton(
+                  onPressed: () => setState(() => _currentIndex = 4),
+                  child: const Text('Open Profile')),
+            ],
           ],
         ),
       );
@@ -453,7 +462,12 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
                       color: AppColors.success.withOpacity(0.1),
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: Text('Vehicle Issue',
+                    child: Text(
+                        request.targetMechanicId != null
+                            ? 'Direct request'
+                            : request.needsCargo
+                                ? 'Cargo / towing'
+                                : 'Vehicle issue',
                         style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.bold,
@@ -472,34 +486,26 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
                 ]),
                 const SizedBox(height: 8),
                 Text(request.description,
-                    maxLines: 2,
+                    maxLines: 8, // name and phone take the first four
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                         fontSize: 14,
                         color: isDarkMode ? Colors.white70 : Colors.black54)),
                 const SizedBox(height: 8),
-                FutureBuilder<Map<String, dynamic>?>(
-                  future: _getClientDetails(request.clientId),
-                  builder: (context, snapshot) {
-                    final clientName = snapshot.data?['name'] ?? 'Client';
-                    return Row(children: [
-                      Icon(Icons.person,
-                          size: 16,
-                          color: isDarkMode ? Colors.white60 : Colors.black45),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Text('Client: $clientName',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                                fontSize: 12,
-                                color: isDarkMode
-                                    ? Colors.white60
-                                    : Colors.black45)),
-                      ),
-                    ]);
-                  },
-                ),
+                if (request.needsCargo) ...[
+                  Text(
+                      'Cargo / towing needed'
+                      '${request.cargoDistance == null ? '' : ', about ${request.cargoDistance!.round()} km'}',
+                      style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.accentOrange)),
+                  const SizedBox(height: 8),
+                ],
+                if (request.images?.isNotEmpty == true) ...[
+                  PhotoStrip(request.images!),
+                  const SizedBox(height: 8),
+                ],
                 const SizedBox(height: 4),
                 Row(children: [
                   Icon(Icons.location_on,
@@ -508,8 +514,12 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
                   const SizedBox(width: 4),
                   Expanded(
                     child: Text(
-                        'Address: ${request.address.isNotEmpty ? request.address : 'N/A'}',
-                        maxLines: 1,
+                        [
+                          if (_shop != null)
+                            '${distanceLabel(LocationService().calculateDistance(_shop!, LatLng(request.latitude, request.longitude)))} away',
+                          if (request.address.isNotEmpty) request.address,
+                        ].join(' · '),
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                             fontSize: 12,
@@ -521,14 +531,11 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
                 Align(
                   alignment: Alignment.bottomRight,
                   child: ElevatedButton(
-                    onPressed: () async {
+                    onPressed: _accepting ? null : () async {
                       final price = await _askPrice(request);
                       if (price == null || !mounted) return;
+                      setState(() => _accepting = true);
                       try {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Accepting job...')),
-                        );
-
                         await _serviceRequestService.acceptServiceRequest(
                           requestId: request.id,
                           estimatedCost: price,
@@ -548,40 +555,21 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
                           debugPrint('Initial fare failed: $e');
                         }
 
-                        // Remove from list immediately
-                        setState(() {
-                          _activeRequests
-                              .removeWhere((r) => r.id == request.id);
-                        });
-
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                                content: Text('Job accepted successfully!')),
-                          );
-
-                          // Navigate to active job screen
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => const MechanicActiveJobScreen(),
-                            ),
-                          );
-                        }
+                        if (!mounted) return;
+                        showMessage(context, 'Job accepted');
+                        Navigator.of(context).push(MaterialPageRoute(
+                            builder: (_) => const MechanicActiveJobPage()));
+                        await _loadActiveRequests(silent: true);
                       } catch (e) {
+                        if (!mounted) return;
+                        showError(context, e);
                         // Another mechanic won it: drop it from this list.
-                        final taken = e.toString().contains('already taken');
-                        if (taken && mounted) {
+                        if (e.toString().contains('already taken')) {
                           setState(() => _activeRequests
                               .removeWhere((r) => r.id == request.id));
                         }
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                                content: Text(taken
-                                    ? 'Job already taken by another mechanic'
-                                    : 'Error: $e')),
-                          );
-                        }
+                      } finally {
+                        if (mounted) setState(() => _accepting = false);
                       }
                     },
                     style: ElevatedButton.styleFrom(
@@ -603,16 +591,6 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
     );
   }
 
-  Future<Map<String, dynamic>?> _getClientDetails(String clientId) async {
-    try {
-      return await Provider.of<AuthProvider>(context, listen: false)
-          .getUserById(clientId);
-    } catch (e) {
-      debugPrint('Error fetching client details: $e');
-      return null;
-    }
-  }
-
   Future<void> _checkProfileRequirements() async {
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
     var profile = authProvider.userProfile;
@@ -624,93 +602,8 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
     final phone = profile['phone'] as String?;
     final isPhoneMissing = phone == null || phone.trim().isEmpty;
 
-    if (isPhoneMissing) {
-      _showMandatoryDetailsDialog(isPhoneMissing: isPhoneMissing);
+    if (isPhoneMissing && mounted) {
+      await requirePhone(context, (phone) => authProvider.updateProfile({'phone': phone}));
     }
   }
-
-  void _showMandatoryDetailsDialog({required bool isPhoneMissing}) {
-    final phoneController = TextEditingController();
-    String? errorMessage;
-    bool isLoading = false;
-
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
-          title: const Text('Required Account Details'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(
-                  'To continue providing services, please complete your phone number:',
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: phoneController,
-                  keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(
-                    labelText: 'Phone Number',
-                    hintText: 'Enter your phone number',
-                    border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.phone),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                if (isLoading)
-                  const CircularProgressIndicator()
-                else if (errorMessage != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    errorMessage!,
-                    style: const TextStyle(color: Colors.red, fontSize: 12),
-                    textAlign: TextAlign.center,
-                  ),
-                ]
-              ],
-            ),
-          ),
-          actions: [
-            ElevatedButton(
-              onPressed: isLoading
-                  ? null
-                  : () async {
-                      final phoneVal = phoneController.text.trim();
-
-                      if (phoneVal.isEmpty) {
-                        setState(() => errorMessage = 'Phone number is required');
-                        return;
-                      }
-
-                      final authProvider = context.read<AuthProvider>();
-                      try {
-                        await authProvider.updateProfile({'phone': phoneVal});
-                        if (context.mounted) Navigator.pop(context);
-                      } catch (e) {
-                        setState(() {
-                          isLoading = false;
-                          errorMessage = e.toString();
-                        });
-                      }
-                    },
-              child: const Text('Submit'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // Dark mode map style (replace with actual JSON if needed)
-  static const String _darkMapStyle = '''
-  [
-    {"elementType": "geometry","stylers":[{"color":"#212121"}]},
-    {"elementType": "labels.icon","stylers":[{"visibility":"off"}]},
-    {"elementType": "labels.text.fill","stylers":[{"color":"#757575"}]},
-    {"elementType": "labels.text.stroke","stylers":[{"color":"#212121"}]}
-  ]
-  ''';
 }

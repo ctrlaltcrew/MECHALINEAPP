@@ -1,30 +1,29 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:record/record.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:mechaline/models/chat_message.dart';
+import 'package:mechaline/providers/auth_provider.dart';
+import 'package:mechaline/services/chat_service.dart';
+import 'package:mechaline/utils/constants.dart';
+import 'package:mechaline/utils/ui_helpers.dart';
 import 'package:intl/intl.dart';
-import '../../models/chat_message.dart';
-import '../../models/service_request.dart';
-import '../../providers/auth_provider.dart';
-import '../../services/chat_service.dart';
-import '../../utils/constants.dart';
 
-class MechanicChatScreen extends StatefulWidget {
-  final ServiceRequest? serviceRequest;
-  final String? chatId;
-
-  const MechanicChatScreen({super.key, this.serviceRequest, this.chatId});
+/// One chat, for clients and mechanics.
+class ChatScreen extends StatefulWidget {
+  final String chatId;
+  const ChatScreen({super.key, required this.chatId});
 
   @override
-  State<MechanicChatScreen> createState() => _MechanicChatScreenState();
+  State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _MechanicChatScreenState extends State<MechanicChatScreen> {
+class _ChatScreenState extends State<ChatScreen> {
   final TextEditingController _messageController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   final ImagePicker _imagePicker = ImagePicker();
@@ -37,47 +36,53 @@ class _MechanicChatScreenState extends State<MechanicChatScreen> {
   int _recordingDuration = 0;
   String? _playingMessageId;
   bool _hasText = false;
-
-  String _otherUserName = 'Client';
-  String? _otherUserPhone;
-  String? _otherUserAvatar;
+  bool _sending = false;
+  Map<String, dynamic>? _other; // profile of the person on the other side
+  late final Stream<List<ChatMessage>> _messages =
+      ChatService().getMessagesByChat(widget.chatId);
 
   @override
   void initState() {
     super.initState();
     _messageController.addListener(() {
       final hasText = _messageController.text.trim().isNotEmpty;
-      if (hasText != _hasText) {
-        setState(() {
-          _hasText = hasText;
-        });
-      }
+      if (hasText != _hasText) setState(() => _hasText = hasText);
     });
-    _fetchOtherParticipantDetails();
+    _audioPlayer.onPlayerComplete.listen((_) {
+      if (mounted) setState(() => _playingMessageId = null);
+    });
+    _loadOther();
   }
 
-  Future<void> _fetchOtherParticipantDetails() async {
-    final chatId = widget.chatId ?? widget.serviceRequest?.id;
-    if (chatId == null) return;
-
+  Future<void> _loadOther() async {
+    final auth = Provider.of<AuthProvider>(context, listen: false);
+    final uid = auth.uid;
+    if (uid == null) return;
     try {
-      final authProvider = Provider.of<AuthProvider>(context, listen: false);
-      final uid = authProvider.uid;
-      if (uid == null) return;
+      final id = await ChatService().getOtherParticipantId(widget.chatId, uid);
+      final data = id == null ? null : await auth.getUserById(id);
+      if (data != null && mounted) setState(() => _other = data);
+    } catch (e) {
+      debugPrint('Chat partner not loaded: $e');
+    }
+  }
 
-      final otherUserId =
-          await ChatService().getOtherParticipantId(chatId, uid);
-      if (otherUserId == null) return;
+  /// Everything the other person sent is read once it is on this screen.
+  void _markRead(List<ChatMessage> messages, String? uid) {
+    final senders = {
+      for (final m in messages)
+        if (!m.isRead && m.senderId != uid && m.type != 'system') m.senderId
+    };
+    for (final s in senders) {
+      ChatService()
+          .markMessagesAsRead(chatId: widget.chatId, senderId: s)
+          .catchError((e) => debugPrint('Mark read failed: $e'));
+    }
+  }
 
-      final data = await authProvider.getUserById(otherUserId);
-      if (data != null && mounted) {
-        setState(() {
-          _otherUserName = data['name'] ?? 'Client';
-          _otherUserPhone = data['phone'];
-          _otherUserAvatar = data['profile_image'] ?? data['profileImage'] ?? data['avatar'];
-        });
-      }
-    } catch (_) {}
+  /// The list starts at the newest message (it is reversed).
+  void _toNewest() {
+    if (_scrollController.hasClients) _scrollController.jumpTo(0);
   }
 
   @override
@@ -91,30 +96,26 @@ class _MechanicChatScreenState extends State<MechanicChatScreen> {
 
   Future<void> _sendMessage(AuthProvider authProvider) async {
     final uid = authProvider.uid;
-    if (uid == null) return;
-
     final text = _messageController.text.trim();
-    if (text.isEmpty && _selectedImage == null) return;
+    final image = _selectedImage;
+    if (uid == null || _sending || (text.isEmpty && image == null)) return;
 
-    _messageController.clear();
-
-    final chatId = widget.chatId ?? widget.serviceRequest?.id;
-    if (chatId == null) return;
-
-    await ChatService().sendMessageToChat(
-      chatId: chatId,
-      senderId: uid,
-      message: text,
-      imageFile: _selectedImage,
-    );
-
-    setState(() => _selectedImage = null);
-    if (_scrollController.hasClients) {
-      _scrollController.animateTo(
-        _scrollController.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeOut,
+    setState(() => _sending = true);
+    try {
+      await ChatService().sendMessageToChat(
+        chatId: widget.chatId,
+        senderId: uid,
+        message: text,
+        imageFile: image,
       );
+      if (!mounted) return;
+      _messageController.clear(); // only now, so a failed message isn't lost
+      setState(() => _selectedImage = null);
+      _toNewest();
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _sending = false);
     }
   }
 
@@ -156,53 +157,31 @@ class _MechanicChatScreenState extends State<MechanicChatScreen> {
   }
 
   Future<void> _stopRecording(AuthProvider authProvider) async {
+    final uid = authProvider.uid;
+    if (_sending) return;
+    setState(() => _sending = true);
     try {
       await _audioRecorder.stop();
-
-      final uid = authProvider.uid;
-      final chatId = widget.chatId ?? widget.serviceRequest?.id;
-
-      if (uid == null || chatId == null || _recordingPath == null) {
-        setState(() {
-          _isRecording = false;
-          _recordingPath = null;
-          _recordingDuration = 0;
-        });
-        return;
-      }
-
-      final voiceFile = File(_recordingPath!);
-      final duration = _recordingDuration;
-
-      await ChatService().sendMessageToChat(
-        chatId: chatId,
-        senderId: uid,
-        message: 'Voice message',
-        voiceFile: voiceFile,
-        voiceDuration: duration,
-      );
-
-      setState(() {
-        _isRecording = false;
-        _recordingPath = null;
-        _recordingDuration = 0;
-      });
-
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
+      if (uid != null && _recordingPath != null) {
+        await ChatService().sendMessageToChat(
+          chatId: widget.chatId,
+          senderId: uid,
+          message: 'Voice message',
+          voiceFile: File(_recordingPath!),
+          voiceDuration: _recordingDuration,
         );
+        _toNewest();
       }
     } catch (e) {
-      debugPrint('Error stopping recording: $e');
-      setState(() {
-        _isRecording = false;
-        _recordingPath = null;
-        _recordingDuration = 0;
-      });
+      if (mounted) showError(context, e);
     }
+    if (!mounted) return;
+    setState(() {
+      _sending = false;
+      _isRecording = false;
+      _recordingPath = null;
+      _recordingDuration = 0;
+    });
   }
 
   Future<void> _cancelRecording() async {
@@ -231,16 +210,11 @@ class _MechanicChatScreenState extends State<MechanicChatScreen> {
         await _audioPlayer.stop();
         await _audioPlayer.play(UrlSource(voiceUrl));
         setState(() => _playingMessageId = messageId);
-
-        _audioPlayer.onPlayerComplete.listen((_) {
-          if (mounted) {
-            setState(() => _playingMessageId = null);
-          }
-        });
       }
     } catch (e) {
-      debugPrint('Error playing voice message: $e');
+      if (!mounted) return;
       setState(() => _playingMessageId = null);
+      showError(context, e);
     }
   }
 
@@ -258,29 +232,18 @@ class _MechanicChatScreenState extends State<MechanicChatScreen> {
     }
   }
 
-  Future<void> _makePhoneCall(String phoneNumber) async {
-    final cleanNumber = phoneNumber.replaceAll(RegExp(r'[^0-9+]'), '');
-    if (cleanNumber.isEmpty) return;
-
-    final url = Uri.parse('tel:$cleanNumber');
-    try {
-      if (await canLaunchUrl(url)) {
-        await launchUrl(url);
-      }
-    } catch (_) {}
-  }
-
   @override
   Widget build(BuildContext context) {
     final authProvider = Provider.of<AuthProvider>(context);
-    final chatId = widget.chatId ?? widget.serviceRequest?.id;
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
 
-    final nameToShow = widget.serviceRequest?.client?.name ?? _otherUserName;
-    final phoneToShow =
-        widget.serviceRequest?.client?.phone ?? _otherUserPhone;
+    final nameToShow = _other?['name'] ?? _other?['shop_name'] ?? '';
+    final phoneToShow = _other?['phone'] as String?;
+    final isOnline = _other?['is_online'] == true;
 
-    return Scaffold(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light, // the header is dark in both themes
+      child: Scaffold(
       backgroundColor: const Color(0xFF18181A),
       body: SafeArea(
         bottom: false,
@@ -291,65 +254,14 @@ class _MechanicChatScreenState extends State<MechanicChatScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
               child: Row(
                 children: [
-                  InkWell(
-                    onTap: () => Navigator.of(context).pop(),
-                    borderRadius: BorderRadius.circular(20),
-                    child: Container(
-                      width: 38,
-                      height: 38,
-                      decoration: const BoxDecoration(
-                        color: Colors.white12,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.chevron_left,
-                        color: Colors.white,
-                        size: 24,
-                      ),
-                    ),
+                  IconButton(
+                    tooltip: 'Back',
+                    onPressed: () => Navigator.of(context).pop(),
+                    style: IconButton.styleFrom(backgroundColor: Colors.white12),
+                    icon: const Icon(Icons.chevron_left, color: Colors.white),
                   ),
                   const SizedBox(width: 12),
-                  Stack(
-                    children: [
-                      CircleAvatar(
-                        radius: 20,
-                        backgroundColor: const Color(0xFF2C3E50),
-                        backgroundImage: _otherUserAvatar != null &&
-                                _otherUserAvatar!.isNotEmpty
-                            ? NetworkImage(_otherUserAvatar!) as ImageProvider
-                            : null,
-                        child: (_otherUserAvatar == null ||
-                                _otherUserAvatar!.isEmpty)
-                            ? Text(
-                                nameToShow.isNotEmpty
-                                    ? nameToShow[0].toUpperCase()
-                                    : 'C',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 15,
-                                ),
-                              )
-                            : null,
-                      ),
-                      Positioned(
-                        bottom: 0,
-                        right: 0,
-                        child: Container(
-                          width: 10,
-                          height: 10,
-                          decoration: BoxDecoration(
-                            color: Colors.greenAccent,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: const Color(0xFF18181A),
-                              width: 2,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                  Avatar(image: _other?['profile_image'], name: nameToShow),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(
@@ -365,53 +277,28 @@ class _MechanicChatScreenState extends State<MechanicChatScreen> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        const SizedBox(height: 2),
-                        const Text(
-                          'Online',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: Colors.white70,
+                        if (isOnline)
+                          const Text(
+                            'Online',
+                            style: TextStyle(fontSize: 11, color: Colors.white70),
                           ),
-                        ),
                       ],
                     ),
                   ),
                   if (phoneToShow != null && phoneToShow.isNotEmpty)
                     IconButton(
+                      tooltip: 'Call',
                       icon: const Icon(Icons.phone_outlined,
                           color: Colors.white, size: 22),
-                      onPressed: () => _makePhoneCall(phoneToShow),
+                      onPressed: () => callNumber(context, phoneToShow),
                     ),
-                  PopupMenuButton<String>(
-                    icon: const Icon(Icons.more_vert,
-                        color: Colors.white, size: 22),
-                    color: isDarkMode ? const Color(0xFF2C2C2E) : Colors.white,
-                    itemBuilder: (context) => [
-                      if (phoneToShow != null)
-                        PopupMenuItem(
-                          value: 'call',
-                          child: Row(
-                            children: const [
-                              Icon(Icons.phone, size: 18),
-                              SizedBox(width: 8),
-                              Text('Call Client'),
-                            ],
-                          ),
-                        ),
-                    ],
-                    onSelected: (val) {
-                      if (val == 'call' && phoneToShow != null) {
-                        _makePhoneCall(phoneToShow);
-                      }
-                    },
-                  ),
                 ],
               ),
             ),
 
             const SizedBox(height: 6),
 
-            // 2. Main Chat Messages Canvas Sheet
+            // 2. Main Chat Messages Canvas Sheet (Rounded top corners)
             Expanded(
               child: Container(
                 width: double.infinity,
@@ -428,33 +315,59 @@ class _MechanicChatScreenState extends State<MechanicChatScreen> {
                   child: Column(
                     children: [
                       Expanded(
-                        child: chatId == null
-                            ? const Center(child: Text('Chat not found'))
-                            : StreamBuilder<List<ChatMessage>>(
-                                stream:
-                                    ChatService().getMessagesByChat(chatId),
-                                builder: (context, snapshot) {
-                                  if (!snapshot.hasData) {
-                                    return const Center(
-                                      child: CircularProgressIndicator(
-                                          color: AppColors.primary),
-                                    );
-                                  }
-                                  final messages = snapshot.data!;
-                                  return ListView.builder(
-                                    controller: _scrollController,
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 14, vertical: 16),
-                                    itemCount: messages.length,
-                                    itemBuilder: (context, index) {
-                                      final msg = messages[index];
-                                      final isMe = msg.senderId ==
-                                          authProvider.uid;
-                                      return _buildMessageItem(msg, isMe);
-                                    },
-                                  );
-                                },
-                              ),
+                        child: StreamBuilder<List<ChatMessage>>(
+                          stream: _messages,
+                          builder: (context, snapshot) {
+                            if (snapshot.hasError && !snapshot.hasData) {
+                              return LoadError(snapshot.error);
+                            }
+                            if (!snapshot.hasData) {
+                              return const Center(
+                                child: CircularProgressIndicator(
+                                    color: AppColors.primary),
+                              );
+                            }
+                            final messages = snapshot.data!.reversed.toList();
+                            _markRead(messages, authProvider.uid);
+                            return ListView.builder(
+                              controller: _scrollController,
+                              reverse: true,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 16),
+                              itemCount: messages.length,
+                              itemBuilder: (context, index) {
+                                final msg = messages[index];
+                                final older = index + 1 < messages.length
+                                    ? messages[index + 1]
+                                    : null;
+                                final newDay = older == null ||
+                                    !DateUtils.isSameDay(
+                                        older.createdAt, msg.createdAt);
+                                return Column(
+                                  key: ValueKey(msg.id),
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (newDay)
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(vertical: 10),
+                                        child: Text(
+                                          dayLabel(msg.createdAt),
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                              fontSize: 12,
+                                              color: isDarkMode
+                                                  ? Colors.white60
+                                                  : const Color(0xFF666666)),
+                                        ),
+                                      ),
+                                    _buildMessageItem(
+                                        msg, msg.senderId == authProvider.uid),
+                                  ],
+                                );
+                              },
+                            );
+                          },
+                        ),
                       ),
 
                       if (_selectedImage != null)
@@ -474,8 +387,9 @@ class _MechanicChatScreenState extends State<MechanicChatScreen> {
                               const Spacer(),
                               IconButton(
                                 icon: const Icon(Icons.close),
-                                onPressed: () =>
-                                    setState(() => _selectedImage = null),
+                                onPressed: _sending
+                                    ? null
+                                    : () => setState(() => _selectedImage = null),
                               ),
                             ],
                           ),
@@ -552,22 +466,32 @@ class _MechanicChatScreenState extends State<MechanicChatScreen> {
                                     ),
                                     const SizedBox(width: 8),
                                     Container(
-                                      width: 42,
-                                      height: 42,
+                                      width: 48,
+                                      height: 48,
                                       decoration: const BoxDecoration(
                                         color: Color(0xFFE50914),
                                         shape: BoxShape.circle,
                                       ),
                                       child: IconButton(
                                         padding: EdgeInsets.zero,
-                                        icon: Icon(
-                                          (!_hasText && _selectedImage == null)
-                                              ? Icons.mic
-                                              : Icons.send_rounded,
-                                          color: Colors.white,
-                                          size: 20,
-                                        ),
-                                        onPressed: () {
+                                        tooltip: (!_hasText && _selectedImage == null)
+                                            ? 'Record a voice message'
+                                            : 'Send',
+                                        icon: _sending
+                                            ? const SizedBox(
+                                                width: 20,
+                                                height: 20,
+                                                child: CircularProgressIndicator(
+                                                    color: Colors.white,
+                                                    strokeWidth: 2))
+                                            : Icon(
+                                                (!_hasText && _selectedImage == null)
+                                                    ? Icons.mic
+                                                    : Icons.send_rounded,
+                                                color: Colors.white,
+                                                size: 20,
+                                              ),
+                                        onPressed: _sending ? null : () {
                                           if (!_hasText &&
                                               _selectedImage == null) {
                                             _startRecording();
@@ -588,6 +512,7 @@ class _MechanicChatScreenState extends State<MechanicChatScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }
@@ -627,7 +552,7 @@ class _MechanicChatScreenState extends State<MechanicChatScreen> {
 
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
     final bubbleColor = isMe
-        ? const Color(0xFF1E1E1E)
+        ? (isDarkMode ? const Color(0xFFB0000C) : const Color(0xFF1E1E1E))
         : (isDarkMode ? const Color(0xFF2C2C2E) : const Color(0xFFEFEFEF));
     final textColor = isMe
         ? Colors.white
@@ -665,17 +590,26 @@ class _MechanicChatScreenState extends State<MechanicChatScreen> {
               isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
           children: [
             if (message.type == 'image' && message.imageUrl != null)
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: Image.network(
-                  message.imageUrl!,
-                  width: 200,
-                  fit: BoxFit.cover,
+              GestureDetector(
+                onTap: () => openPhoto(context, NetworkImage(message.imageUrl!)),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.network(
+                    message.imageUrl!,
+                    width: 200,
+                    // a fixed height, so the list doesn't move when it loads
+                    height: 200,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const SizedBox(
+                        width: 200,
+                        height: 200,
+                        child: Icon(Icons.broken_image, color: Colors.grey)),
+                  ),
                 ),
               ),
             if (message.type == 'voice' && message.voiceUrl != null)
               _buildVoiceMessagePlayer(message, isMe, isDarkMode),
-            if (message.type == 'text' && message.message.isNotEmpty)
+            if (message.type != 'voice' && message.message.isNotEmpty)
               Text(
                 message.message,
                 style: TextStyle(
@@ -686,7 +620,7 @@ class _MechanicChatScreenState extends State<MechanicChatScreen> {
               ),
             const SizedBox(height: 4),
             Text(
-              DateFormat('hh:mm a').format(message.createdAt),
+              DateFormat('h:mm a').format(message.createdAt),
               style: TextStyle(
                 fontSize: 10,
                 color: secondaryTextColor,

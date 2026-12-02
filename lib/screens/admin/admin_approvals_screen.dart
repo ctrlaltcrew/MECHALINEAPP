@@ -4,6 +4,7 @@ import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/screens/auth/onboarding_screen.dart';
 import 'package:mechaline/services/db.dart';
 import 'package:mechaline/utils/constants.dart';
+import 'package:mechaline/utils/ui_helpers.dart';
 
 /// Admins only: approve or reject mechanics waiting for review.
 /// The database checks the admin role (set_mechanic_approval) and pushes the
@@ -21,7 +22,8 @@ class _AdminApprovalsScreenState extends State<AdminApprovalsScreen> {
   Future<List<Map<String, dynamic>>> _load() async {
     final res = await db
         .from('profiles')
-        .select('id, name, email, phone, shop_name, city, created_at, private:profile_private(cnic, license_number)')
+        .select('id, name, phone, shop_name, city, address, kyc_completed, created_at, '
+            'private:profile_private(email, cnic, license_number)')
         .eq('user_type', AppConstants.userTypeMechanic)
         .eq('approval_status', 'pending')
         .order('created_at');
@@ -39,7 +41,7 @@ class _AdminApprovalsScreenState extends State<AdminApprovalsScreen> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Failed: $e')));
+          .showSnackBar(SnackBar(content: Text(friendlyError(e))));
     }
   }
 
@@ -71,7 +73,10 @@ class _AdminApprovalsScreenState extends State<AdminApprovalsScreen> {
             return const Center(
                 child: CircularProgressIndicator(color: AppColors.primary));
           }
-          if (snap.hasError) return Center(child: Text('Error: ${snap.error}'));
+          if (snap.hasError) {
+            return LoadError(snap.error,
+                onRetry: () => setState(() => _pending = _load()));
+          }
           final list = snap.data!;
           if (list.isEmpty) {
             return const Center(child: Text('No mechanics waiting for approval'));
@@ -88,7 +93,7 @@ class _AdminApprovalsScreenState extends State<AdminApprovalsScreen> {
                 final m = list[i];
                 final priv = m['private'] is Map ? m['private'] as Map : const {};
                 final lines = [
-                  m['shop_name'], m['city'], m['email'], m['phone'],
+                  m['shop_name'], m['address'], m['city'], priv['email'], m['phone'],
                   if (priv['cnic'] != null) 'CNIC: ${priv['cnic']}',
                   if (priv['license_number'] != null) 'License: ${priv['license_number']}',
                 ].where((v) => v != null && '$v'.isNotEmpty).join('\n');
@@ -105,6 +110,15 @@ class _AdminApprovalsScreenState extends State<AdminApprovalsScreen> {
                                 fontSize: 16, fontWeight: FontWeight.bold)),
                         const SizedBox(height: 4),
                         Text(lines),
+                        const SizedBox(height: 8),
+                        if (m['kyc_completed'] == true)
+                          PhotoStrip([
+                            'cnic/${m['id']}/front.jpg',
+                            'cnic/${m['id']}/back.jpg',
+                          ])
+                        else
+                          const Text('Has not finished their details yet',
+                              style: TextStyle(color: AppColors.warning)),
                         const SizedBox(height: 8),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.end,

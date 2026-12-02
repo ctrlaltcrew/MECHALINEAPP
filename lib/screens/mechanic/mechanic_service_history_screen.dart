@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import 'package:provider/provider.dart';
 import 'package:mechaline/services/review_service.dart';
+import 'package:mechaline/services/db.dart';
 import 'package:mechaline/services/service_request_service.dart';
 
 import 'package:mechaline/models/service_request.dart';
 import 'package:mechaline/utils/constants.dart';
-import 'package:mechaline/providers/auth_provider.dart';
+import 'package:mechaline/utils/ui_helpers.dart';
 
 class MechanicServiceHistoryScreen extends StatefulWidget {
   const MechanicServiceHistoryScreen({super.key});
@@ -19,28 +19,25 @@ class MechanicServiceHistoryScreen extends StatefulWidget {
 class _MechanicServiceHistoryScreenState
     extends State<MechanicServiceHistoryScreen> {
   final Map<String, Map<String, dynamic>?> _reviewsCache = {};
+  late Stream<List<ServiceRequest>> _jobs =
+      live(() => ServiceRequestService().watchMechanicHistory());
 
   @override
   Widget build(BuildContext context) {
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final uid = authProvider.uid;
+    if (currentUid == null) return const Center(child: Text('Please log in'));
 
-    if (uid == null) {
-      return const Center(child: Text('Please log in'));
-    }
-
-    return StreamBuilder<List<Map<String, dynamic>>>(
-      stream: ServiceRequestService()
-          .watchRequests(mechanicId: uid, statuses: ['completed']),
+    return StreamBuilder<List<ServiceRequest>>(
+      stream: _jobs,
       builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
+        if (snapshot.hasError && !snapshot.hasData) {
+          return LoadError(snapshot.error,
+              onRetry: () => setState(
+                  () => _jobs = live(() => ServiceRequestService().watchMechanicHistory())));
+        }
+        if (!snapshot.hasData) {
           return const Center(
               child: CircularProgressIndicator(color: AppColors.primary));
-        }
-
-        if (snapshot.hasError) {
-          return Center(child: Text('Error: ${snapshot.error}'));
         }
 
         if (!snapshot.hasData || snapshot.data!.isEmpty) {
@@ -66,21 +63,12 @@ class _MechanicServiceHistoryScreenState
           );
         }
 
-        // Sort documents by updated_at in the app
-        final docs = snapshot.data!.toList();
-        docs.sort((a, b) {
-          final aTime = a['updated_at'] as DateTime?;
-          final bTime = b['updated_at'] as DateTime?;
-          if (aTime == null || bTime == null) return 0;
-          return bTime.compareTo(aTime); // descending order
-        });
-
+        final jobs = snapshot.data!;
         return ListView.builder(
           padding: const EdgeInsets.all(16),
-          itemCount: docs.length,
+          itemCount: jobs.length,
           itemBuilder: (context, index) {
-            final doc = docs[index];
-            final request = ServiceRequest.fromMap(doc, doc['id']);
+            final request = jobs[index];
 
             return _buildHistoryCard(
               key: ValueKey(request.id),
@@ -137,7 +125,7 @@ class _MechanicServiceHistoryScreenState
             // Description
             Text(
               request.description,
-              maxLines: 2,
+              maxLines: 6, // name and phone take the first four
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 14,
@@ -155,7 +143,7 @@ class _MechanicServiceHistoryScreenState
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    'Client: ${request.clientName ?? 'Unknown'}',
+                    'Client: ${request.client?.name.isNotEmpty == true ? request.client!.name : 'Unknown'}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -176,7 +164,7 @@ class _MechanicServiceHistoryScreenState
                     color: isDarkMode ? Colors.white60 : Colors.black45),
                 const SizedBox(width: 6),
                 Text(
-                  'Earned: ${request.finalCost != null ? 'Rs ${request.finalCost!.toStringAsFixed(0)}' : 'N/A'}',
+                  'Earned: ${request.finalCost != null ? rs(request.finalCost) : 'N/A'}',
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,

@@ -3,12 +3,12 @@ import 'package:mechaline/services/db.dart';
 /// Payment history and totals. Payments are recorded, and totals kept, by the
 /// database's complete_request function when a job is completed.
 class PaymentService {
-  Stream<List<Map<String, dynamic>>> _history(String column, String id) => db
+  Stream<List<Map<String, dynamic>>> _history(String column, String id) => live(() => db
       .from('payments')
       .stream(primaryKey: ['id'])
       .eq(column, id)
       .order('created_at', ascending: false)
-      .map(rows);
+      .map(rows));
 
   /// Payment history of a client.
   Stream<List<Map<String, dynamic>>> getClientPaymentHistory(String clientId) =>
@@ -20,7 +20,7 @@ class PaymentService {
 
   Future<double> _total(String id, String column) async {
     try {
-      final p = await db.from('profiles').select(column).eq('id', id).maybeSingle();
+      final p = await db.from('profile_private').select(column).eq('id', id).maybeSingle();
       return (p?[column] as num?)?.toDouble() ?? 0.0;
     } catch (_) {
       return 0.0;
@@ -31,7 +31,4 @@ class PaymentService {
 
   Future<double> getMechanicTotalEarnings(String mechanicId) =>
       _total(mechanicId, 'total_earnings');
-
-  /// Totals are kept in sync by the database; nothing to do.
-  Future<void> syncMechanicTotalEarnings(String mechanicId) async {}
 }

@@ -1,22 +1,53 @@
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'dart:math' as math;
 import 'package:mechaline/models/service_request.dart';
 import 'package:mechaline/models/fare.dart';
-import 'package:mechaline/screens/client/client_chat_screen.dart';
+import 'package:mechaline/screens/common/chat_screen.dart';
 import 'package:mechaline/screens/client/client_review_screen.dart';
+import 'package:mechaline/screens/client/client_service_history_screen.dart';
 import 'package:mechaline/screens/common/fare_agreement_screen.dart';
+import 'package:mechaline/screens/client/client_request_service_screen.dart';
 import 'package:mechaline/utils/constants.dart';
+import 'package:mechaline/utils/ui_helpers.dart';
 import 'package:mechaline/utils/app_routes.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/services/fare_service.dart';
+import 'package:mechaline/services/chat_service.dart';
 import 'package:mechaline/services/service_request_service.dart';
 
+/// Step (0-4), message and colour shown for a request.
+(int, String, Color) requestProgress(String status, Fare? fare) {
+  switch (status) {
+    case 'cancelled':
+      return (0, 'This request was cancelled', Colors.red);
+    case 'completed':
+      return (4, '✅ Service completed', Colors.green);
+    case 'in_progress':
+      return (3, '🔧 Work in progress', Colors.green);
+    case 'arrived':
+      return (3, '📍 Mechanic has arrived', Colors.green);
+    case 'on_the_way':
+      return (3, '🚗 Mechanic is on the way', Colors.blue);
+    case 'accepted':
+      if (fare == null) {
+        return (1, '⏳ Mechanic accepted - Preparing fare proposal', Colors.blue);
+      }
+      if (fare.isBothConfirmed) return (3, '✅ Fare agreed - Ready to start', Colors.green);
+      return fare.clientConfirmed
+          ? (2, '⏳ Waiting for mechanic confirmation', Colors.blue)
+          : (2, '💰 Fare proposed - Review and confirm', Colors.orange);
+    default:
+      return (0, '🔍 Waiting for a mechanic to accept', Colors.orange);
+  }
+}
+
+/// The client's newest open request, or the one with [requestId].
 class ClientActiveRequestScreen extends StatefulWidget {
-  const ClientActiveRequestScreen({super.key});
+  final String? requestId;
+  const ClientActiveRequestScreen({super.key, this.requestId});
 
   @override
   State<ClientActiveRequestScreen> createState() =>
@@ -24,178 +55,126 @@ class ClientActiveRequestScreen extends StatefulWidget {
 }
 
 class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
-  GoogleMapController? _mapController;
+  Stream<List<Map<String, dynamic>>>? _requests;
+  // Kept between builds, so a rebuild doesn't reload them.
+  String? _fareOf, _mechanicOf;
+  Stream<Fare?>? _fare;
+  Stream<Map<String, dynamic>?>? _mechanic;
 
-  Future<void> _openMaps(double latitude, double longitude) async {
-    final googleMapsUrl = Uri.parse(
-      'https://www.google.com/maps/dir/?api=1&destination=$latitude,$longitude',
-    );
-    try {
-      if (await canLaunchUrl(googleMapsUrl)) {
-        await launchUrl(googleMapsUrl, mode: LaunchMode.externalApplication);
-      } else {
-        final geoUrl =
-            Uri.parse('geo:$latitude,$longitude?q=$latitude,$longitude');
-        if (await canLaunchUrl(geoUrl)) {
-          await launchUrl(geoUrl);
-        } else {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Could not open map application')),
-            );
-          }
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error launching navigation: $e')),
-        );
-      }
-    }
+  @override
+  void initState() {
+    super.initState();
+    _load();
   }
 
-  Future<void> _openMapsWithAddress(String address) async {
-    final encoded = Uri.encodeComponent(address);
-    final url =
-        Uri.parse('https://www.google.com/maps/search/?api=1&query=$encoded');
+  void _load() {
+    final uid = Provider.of<AuthProvider>(context, listen: false).uid;
+    _fareOf = _mechanicOf = null;
+    _requests =
+        uid == null ? null : ServiceRequestService().watchRequests(clientId: uid);
+  }
+
+  void _openDirections(double? lat, double? lng, String address) {
+    final uri = lat != null && lng != null
+        ? Uri.https('www.google.com', '/maps/dir/',
+            {'api': '1', 'destination': '$lat,$lng'})
+        : Uri.https('www.google.com', '/maps/search/', {'api': '1', 'query': address});
+    openUri(context, uri, failed: 'Could not open the map');
+  }
+
+  Future<void> _openChat(ServiceRequest request, String mechanicId) async {
     try {
-      if (await canLaunchUrl(url)) {
-        await launchUrl(url, mode: LaunchMode.externalApplication);
-      } else {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Could not open map application')),
-          );
-        }
-      }
+      final chatId = await ChatService().createChat(
+          clientId: request.clientId,
+          mechanicId: mechanicId,
+          serviceRequestId: request.id);
+      if (!mounted) return;
+      await Navigator.of(context)
+          .push(MaterialPageRoute(builder: (_) => ChatScreen(chatId: chatId)));
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error launching navigation: $e')),
-        );
-      }
+      if (mounted) showError(context, e);
     }
   }
 
   @override
-  Widget build(BuildContext context) {
-    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final uid = authProvider.uid;
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(
+            title: Text(widget.requestId == null ? 'Active Request' : 'Service Request')),
+        body: _buildBody(context),
+      );
 
-    if (uid == null) {
-      return const Center(child: Text('Please log in'));
-    }
+  Widget _none(String title, String text, bool isDarkMode) => Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.build_outlined,
+                size: 64, color: isDarkMode ? Colors.white54 : Colors.black38),
+            const SizedBox(height: 16),
+            Text(title,
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                  color: isDarkMode ? Colors.white : Colors.black,
+                )),
+            const SizedBox(height: 8),
+            Text(text,
+                style: TextStyle(color: isDarkMode ? Colors.white70 : Colors.black54)),
+            const SizedBox(height: 24),
+            ElevatedButton(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => const ClientRequestServiceScreen())),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              child: const Text('Request Service'),
+            ),
+          ],
+        ),
+      );
+
+  Widget _buildBody(BuildContext context) {
+    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
+    if (_requests == null) return const Center(child: Text('Please log in'));
 
     return StreamBuilder<List<Map<String, dynamic>>>(
-      stream: ServiceRequestService().watchRequests(clientId: uid),
+      stream: _requests,
       builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
+        if (snapshot.hasError && !snapshot.hasData) {
+          return LoadError(snapshot.error, onRetry: () => setState(_load));
+        }
+        if (!snapshot.hasData) {
           return const Center(
               child: CircularProgressIndicator(color: AppColors.primary));
         }
 
-        if (!snapshot.hasData || snapshot.data!.isEmpty) {
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.build_outlined,
-                    size: 64,
-                    color: isDarkMode ? Colors.white54 : Colors.black38),
-                const SizedBox(height: 16),
-                Text('No Active Requests',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      color: isDarkMode ? Colors.white : Colors.black,
-                    )),
-                const SizedBox(height: 8),
-                Text('You don\'t have any active service requests',
-                    style: TextStyle(
-                      color: isDarkMode ? Colors.white70 : Colors.black54,
-                    )),
-                const SizedBox(height: 24),
-                ElevatedButton(
-                  onPressed: () {
-                    // Navigate to request creation screen
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 24, vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                  ),
-                  child: const Text('Request Service'),
-                ),
-              ],
-            ),
-          );
+        // Newest first. Finished ones stay until they are closed or rated.
+        final data = snapshot.data!.where((r) {
+          if (widget.requestId != null) return r['id'] == widget.requestId;
+          if (r['archived'] == true) return false;
+          return ['pending', ...activeJobStatuses].contains(r['status']) ||
+              (r['status'] == 'completed' && r['reviewed'] != true);
+        }).firstOrNull;
+        if (data == null) {
+          return widget.requestId == null
+              ? _none('No Active Requests', 'You don\'t have any active service requests',
+                  isDarkMode)
+              : _none('Request not found', 'It may have been removed', isDarkMode);
         }
-
-        // Filter and sort active requests client-side
-        final activeRequests = snapshot.data!.where((data) {
-          final status = data['status'] ?? '';
-          final archived = data['archived'] ?? false;
-
-          // Exclude archived requests
-          if (archived == true) return false;
-
-          // Include all statuses except cancelled and completed (unless just completed)
-          return ['pending', ...activeJobStatuses].contains(status) ||
-              (status == 'completed' && data['reviewed'] != true);
-        }).toList();
-
-        if (activeRequests.isEmpty) {
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.build_outlined,
-                    size: 64,
-                    color: isDarkMode ? Colors.white54 : Colors.black38),
-                const SizedBox(height: 16),
-                Text('No Active Requests',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      color: isDarkMode ? Colors.white : Colors.black,
-                    )),
-                const SizedBox(height: 8),
-                Text('You don\'t have any active service requests',
-                    style: TextStyle(
-                      color: isDarkMode ? Colors.white70 : Colors.black54,
-                    )),
-              ],
-            ),
-          );
-        }
-
-        // Sort by created_at and get the most recent
-        activeRequests.sort((a, b) {
-          final aTime = a['created_at'] as DateTime?;
-          final bTime = b['created_at'] as DateTime?;
-          if (aTime == null && bTime == null) return 0;
-          if (aTime == null) return 1;
-          if (bTime == null) return -1;
-          return bTime.compareTo(aTime);
-        });
-
-        final requestDoc = activeRequests.first;
-        final request = ServiceRequest.fromMap(requestDoc, requestDoc['id']);
-
-        return _buildRequestView(request, isDarkMode);
+        return _buildRequestView(ServiceRequest.fromMap(data, data['id']), isDarkMode);
       },
     );
   }
 
   Widget _buildRequestView(ServiceRequest request, bool isDarkMode) {
+    if (_fareOf != request.id) {
+      _fareOf = request.id;
+      _fare = FareService().watchFareForRequest(request.id);
+    }
     return StreamBuilder<Fare?>(
-      stream: FareService().watchFareForRequest(request.id),
+      stream: _fare,
       builder: (context, fareSnap) {
         final Fare? fare = fareSnap.data;
 
@@ -203,12 +182,17 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
             request.mechanicId ?? fare?.mechanicId ?? request.targetMechanicId;
         final bool isFareConfirmed =
             (fare != null && fare.isBothConfirmed) ||
-                ['on_the_way', 'arrived', 'in_progress'].contains(request.status);
+                ['on_the_way', 'arrived', 'in_progress', 'completed']
+                    .contains(request.status);
 
         if (mechanicId != null && mechanicId.isNotEmpty) {
+          if (_mechanicOf != mechanicId) {
+            _mechanicOf = mechanicId;
+            _mechanic = Provider.of<AuthProvider>(context, listen: false)
+                .watchUser(mechanicId);
+          }
           return StreamBuilder<Map<String, dynamic>?>(
-            stream: Provider.of<AuthProvider>(context, listen: false)
-                .watchUser(mechanicId),
+            stream: _mechanic,
             builder: (context, mechSnap) {
               final mData = mechSnap.data;
               return _buildRequestScaffold(
@@ -217,6 +201,7 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
                 isDarkMode: isDarkMode,
                 isFareConfirmed: isFareConfirmed,
                 mechanicData: mData,
+                mechanicId: mechanicId,
               );
             },
           );
@@ -239,6 +224,7 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
     required bool isDarkMode,
     required bool isFareConfirmed,
     required Map<String, dynamic>? mechanicData,
+    String? mechanicId,
   }) {
     String mechanicName = 'Mechanic';
     String shopName = 'Mechanic Workshop';
@@ -288,9 +274,7 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
       );
     }
 
-    return Scaffold(
-      appBar: AppBar(title: const Text("Active Request")),
-      body: SingleChildScrollView(
+    return SingleChildScrollView(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -320,11 +304,8 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
                     markers: markers,
                     zoomControlsEnabled: false,
                     myLocationButtonEnabled: false,
+                    style: isDarkMode ? _darkMapStyle : null,
                     onMapCreated: (controller) {
-                      _mapController = controller;
-                      if (isDarkMode) {
-                        controller.setMapStyle(_darkMapStyle);
-                      }
                       if (shopLat != null && shopLng != null) {
                         final minLat = math.min(request.latitude, shopLat);
                         final maxLat = math.max(request.latitude, shopLat);
@@ -368,13 +349,7 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
                           ),
                           elevation: 4,
                         ),
-                        onPressed: () {
-                          if (shopLat != null && shopLng != null) {
-                            _openMaps(shopLat, shopLng);
-                          } else {
-                            _openMapsWithAddress(shopAddress);
-                          }
-                        },
+                        onPressed: () => _openDirections(shopLat, shopLng, shopAddress),
                       ),
                     ),
                 ],
@@ -382,7 +357,7 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
             ),
 
             // Progress Stepper
-            _buildProgressStepper(request, isDarkMode),
+            _buildProgressStepper(request, fare, isDarkMode),
             const SizedBox(height: 16),
 
             // Request details
@@ -413,6 +388,11 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
                       const SizedBox(height: 8),
                       Text(
                           "Created: ${DateFormat('MMM dd, yyyy').format(request.createdAt)}"),
+
+                      if (request.images?.isNotEmpty == true) ...[
+                        const SizedBox(height: 12),
+                        PhotoStrip(request.images!),
+                      ],
 
                       // Show cargo info if needed
                       if (request.needsCargo) ...[
@@ -473,7 +453,8 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
                       const SizedBox(height: 16),
 
                       // Show Rate Mechanic button if completed and not reviewed
-                      if (request.status == AppConstants.statusCompleted)
+                      if (request.status == AppConstants.statusCompleted &&
+                          !request.reviewed)
                         Column(
                           children: [
                             SizedBox(
@@ -488,21 +469,18 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
                                       const EdgeInsets.symmetric(vertical: 12),
                                 ),
                                 onPressed: () async {
-                                  final reviewed =
-                                      await Navigator.of(context).push(
+                                  await Navigator.of(context).push(
                                     MaterialPageRoute(
                                       builder: (_) => ClientReviewScreen(
-                                          serviceRequest: request),
+                                          serviceRequest: request,
+                                          mechanicName: mechanicName),
                                     ),
                                   );
-                                  if (reviewed == true) {
-                                    setState(() {});
-                                  }
                                 },
                               ),
                             ),
                             const SizedBox(height: 12),
-                            SizedBox(
+                            if (widget.requestId == null) SizedBox(
                               width: double.infinity,
                               child: ElevatedButton.icon(
                                 icon: const Icon(Icons.check_circle),
@@ -514,16 +492,24 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
                                   padding:
                                       const EdgeInsets.symmetric(vertical: 12),
                                 ),
-                                onPressed: () => _closeRequestAndShowOptions(
-                                    context, request),
+                                onPressed: () => _closeRequestAndShowOptions(request),
                               ),
                             ),
                             const SizedBox(height: 8),
                           ],
                         ),
 
+                      if (canCancel(request.status))
+                        SizedBox(
+                          width: double.infinity,
+                          child: TextButton(
+                            onPressed: () => cancelRequest(context, request),
+                            child: const Text('Cancel Request'),
+                          ),
+                        ),
+
                       // Action buttons: Get Directions (if fare confirmed) + Chat
-                      Row(
+                      if (mechanicId != null && request.status != 'cancelled') Row(
                         children: [
                           if (isFareConfirmed &&
                               (shopLat != null || shopAddress.isNotEmpty)) ...[
@@ -547,13 +533,7 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
                                     borderRadius: BorderRadius.circular(8),
                                   ),
                                 ),
-                                onPressed: () {
-                                  if (shopLat != null && shopLng != null) {
-                                    _openMaps(shopLat, shopLng);
-                                  } else {
-                                    _openMapsWithAddress(shopAddress);
-                                  }
-                                },
+                                onPressed: () => _openDirections(shopLat, shopLng, shopAddress),
                               ),
                             ),
                             const SizedBox(width: 8),
@@ -564,7 +544,7 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
                                 ? OutlinedButton.icon(
                                     icon: const Icon(Icons.chat, size: 18),
                                     label: const Text(
-                                      "Chat with Mechanic",
+                                      "Chat",
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                     style: OutlinedButton.styleFrom(
@@ -574,14 +554,7 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
                                         borderRadius: BorderRadius.circular(8),
                                       ),
                                     ),
-                                    onPressed: () {
-                                      Navigator.of(context).push(
-                                        MaterialPageRoute(
-                                          builder: (_) => ClientChatScreen(
-                                              serviceRequest: request),
-                                        ),
-                                      );
-                                    },
+                                    onPressed: () => _openChat(request, mechanicId),
                                   )
                                 : ElevatedButton.icon(
                                     icon: const Icon(Icons.chat),
@@ -595,14 +568,7 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
                                         borderRadius: BorderRadius.circular(8),
                                       ),
                                     ),
-                                    onPressed: () {
-                                      Navigator.of(context).push(
-                                        MaterialPageRoute(
-                                          builder: (_) => ClientChatScreen(
-                                              serviceRequest: request),
-                                        ),
-                                      );
-                                    },
+                                    onPressed: () => _openChat(request, mechanicId),
                                   ),
                           ),
                         ],
@@ -614,7 +580,6 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
             ),
           ],
         ),
-      ),
     );
   }
 
@@ -641,12 +606,13 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
             Row(
               children: [
                 Icon(Icons.hourglass_empty,
-                    color: Colors.grey[600], size: 20),
+                    color: Colors.grey[700], size: 20),
                 const SizedBox(width: 8),
                 const Expanded(
                   child: Text(
                     'Waiting for fare proposal',
                     style: TextStyle(
+                      color: Color(0xFF1E1E1E),
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
                     ),
@@ -659,7 +625,7 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
               'The mechanic will propose a fare based on the work needed',
               style: TextStyle(
                 fontSize: 12,
-                color: Colors.grey[600],
+                color: Colors.grey[700],
               ),
             ),
           ],
@@ -719,7 +685,7 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
                 ),
               ),
               Text(
-                'Rs ${fare.amount.toStringAsFixed(0)}',
+                rs(fare.amount),
                 style: const TextStyle(
                   fontSize: 22,
                   fontWeight: FontWeight.bold,
@@ -855,20 +821,9 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
                         ),
                         elevation: 1,
                       ),
-                      onPressed: () {
-                        if (shopLat != null && shopLng != null) {
-                          _openMaps(shopLat, shopLng);
-                        } else if (shopAddress.isNotEmpty) {
-                          _openMapsWithAddress(shopAddress);
-                        } else {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content:
-                                  Text('Workshop location is not available'),
-                            ),
-                          );
-                        }
-                      },
+                      onPressed: shopLat == null && shopAddress.isEmpty
+                          ? null
+                          : () => _openDirections(shopLat, shopLng, shopAddress),
                     ),
                   ),
                 ],
@@ -876,7 +831,7 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
             ),
           ],
 
-          if (!fare.clientConfirmed) ...[
+          if (!fare.clientConfirmed && request.status == 'accepted') ...[
             const SizedBox(height: 16),
             Container(
               padding: const EdgeInsets.all(12),
@@ -968,55 +923,9 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
     );
   }
 
-  Widget _buildProgressStepper(ServiceRequest request, bool isDarkMode) {
-    return StreamBuilder<Fare?>(
-      stream: FareService().watchFareForRequest(request.id),
-      builder: (context, fareSnapshot) {
-        final Fare? fare = fareSnapshot.data;
-
-        // Determine current stage
-        int currentStage = 0;
-        String stageMessage = '';
-        Color stageColor = Colors.orange;
-
-        if (request.status == 'pending') {
-          currentStage = 0;
-          stageMessage = '🔍 Waiting for a mechanic to accept';
-          stageColor = Colors.orange;
-        } else if (request.status == 'accepted' && fare == null) {
-          currentStage = 1;
-          stageMessage = '⏳ Mechanic accepted - Preparing fare proposal';
-          stageColor = Colors.blue;
-        } else if (fare != null && !fare.isBothConfirmed) {
-          currentStage = 2;
-          if (fare.clientConfirmed) {
-            stageMessage = '⏳ Waiting for mechanic confirmation';
-            stageColor = Colors.blue;
-          } else {
-            stageMessage = '💰 Fare proposed - Review and confirm';
-            stageColor = Colors.orange;
-          }
-        } else if (fare != null && fare.isBothConfirmed) {
-          currentStage = 3;
-          if (request.status == 'in_progress') {
-            stageMessage = '🔧 Work in progress';
-            stageColor = Colors.green;
-          } else if (request.status == 'on_the_way') {
-            stageMessage = '🚗 Mechanic is on the way';
-            stageColor = Colors.blue;
-          } else if (request.status == 'arrived') {
-            stageMessage = '📍 Mechanic has arrived';
-            stageColor = Colors.green;
-          } else {
-            stageMessage = '✅ Fare agreed - Ready to start';
-            stageColor = Colors.green;
-          }
-        } else if (request.status == 'completed') {
-          currentStage = 4;
-          stageMessage = '✅ Service completed - Ready to close';
-          stageColor = Colors.green;
-        }
-
+  Widget _buildProgressStepper(ServiceRequest request, Fare? fare, bool isDarkMode) {
+    final (currentStage, stageMessage, stageColor) =
+        requestProgress(request.status, fare);
         return Container(
           margin: const EdgeInsets.symmetric(horizontal: 16),
           padding: const EdgeInsets.all(20),
@@ -1139,8 +1048,6 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
             ],
           ),
         );
-      },
-    );
   }
 
   void _showCounterOfferDialog(
@@ -1148,9 +1055,12 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
     final TextEditingController amountController = TextEditingController();
     final TextEditingController reasonController = TextEditingController();
 
+    String? error;
+    var saving = false;
+
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (_) => StatefulBuilder(builder: (ctx, setDialog) => AlertDialog(
         backgroundColor: Colors.white,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
@@ -1177,7 +1087,7 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
                   border: Border.all(color: Colors.orange.shade300),
                 ),
                 child: Text(
-                  'Current Fare: Rs ${currentFare.amount.toStringAsFixed(0)}',
+                  'Current Fare: ${rs(currentFare.amount)}',
                   style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.bold,
@@ -1198,6 +1108,7 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
               TextField(
                 controller: amountController,
                 keyboardType: TextInputType.number,
+                inputFormatters: moneyInput,
                 style: const TextStyle(
                   color: Color(0xFF1E1E1E),
                   fontSize: 16,
@@ -1206,6 +1117,7 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
                 decoration: InputDecoration(
                   labelText: 'Amount (Rs)',
                   labelStyle: const TextStyle(color: Colors.black87),
+                  errorText: error,
                   hintText: 'Enter your offer',
                   hintStyle: TextStyle(color: Colors.grey.shade500),
                   prefixText: 'Rs ',
@@ -1273,7 +1185,7 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(ctx),
             child: Text(
               'Cancel',
               style: TextStyle(
@@ -1283,45 +1195,37 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
             ),
           ),
           ElevatedButton(
-            onPressed: () async {
-              final amount = double.tryParse(amountController.text);
-              if (amount == null || amount <= 0) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Please enter a valid amount'),
-                    backgroundColor: Colors.red,
-                  ),
-                );
-                return;
-              }
-
-              try {
-                // Update the fare with client's counter offer
-                await FareService().updateFare(currentFare.id, {
-                  'amount': amount,
-                  'description': reasonController.text.isNotEmpty
-                      ? '${currentFare.description} - Client counter: ${reasonController.text}'
-                      : currentFare.description,
-                  'client_confirmed': false,
-                  'mechanic_confirmed': false,
-                });
-
-                Navigator.pop(context);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('✅ Counter offer sent to mechanic'),
-                    backgroundColor: Colors.green,
-                  ),
-                );
-              } catch (e) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('Error: $e'),
-                    backgroundColor: Colors.red,
-                  ),
-                );
-              }
-            },
+            onPressed: saving
+                ? null
+                : () async {
+                    final amount = parseAmount(amountController.text);
+                    if (amount == null) {
+                      setDialog(() => error = amountError);
+                      return;
+                    }
+                    setDialog(() => saving = true);
+                    try {
+                      final reason = reasonController.text.trim();
+                      await FareService().updateFare(currentFare.id, {
+                        'amount': amount,
+                        'description': reason.isNotEmpty
+                            ? '${currentFare.description} - Client counter: $reason'
+                            : currentFare.description,
+                        // My own offer; only the mechanic still has to agree.
+                        'client_confirmed': true,
+                      });
+                      if (ctx.mounted) Navigator.pop(ctx);
+                      if (mounted) {
+                        showMessage(this.context, 'Counter offer sent to the mechanic');
+                      }
+                    } catch (e) {
+                      if (!ctx.mounted) return;
+                      setDialog(() {
+                        saving = false;
+                        error = friendlyError(e);
+                      });
+                    }
+                  },
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.primary,
               foregroundColor: Colors.white,
@@ -1336,7 +1240,7 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
             ),
           ),
         ],
-      ),
+      )),
     );
   }
 
@@ -1344,15 +1248,17 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
       String label, int stage, int currentStage, bool isDarkMode) {
     bool isActive = stage <= currentStage;
     return Expanded(
-      child: Text(
-        label,
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          fontSize: 10,
-          fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
-          color: isActive
-              ? (isDarkMode ? Colors.white : Colors.black87)
-              : (isDarkMode ? Colors.white38 : Colors.black38),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
+            color: isActive
+                ? (isDarkMode ? Colors.white : Colors.black87)
+                : (isDarkMode ? Colors.white38 : Colors.black38),
+          ),
         ),
       ),
     );
@@ -1375,76 +1281,46 @@ class _ClientActiveRequestScreenState extends State<ClientActiveRequestScreen> {
     }
   }
 
-  Future<void> _closeRequestAndShowOptions(
-      BuildContext context, ServiceRequest request) async {
+  Future<void> _closeRequestAndShowOptions(ServiceRequest request) async {
+    // Closing removes this request, and the part of the screen that shows it.
+    final nav = Navigator.of(context);
     try {
-      // Mark the request as archived/closed
       await ServiceRequestService().updateRequestFields(
           request.id, {'archived': true},
           stampField: 'archived_at');
-
-      if (!context.mounted) return;
-
-      // Show success dialog with options
-      showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder: (context) => AlertDialog(
-          title: Row(
-            children: [
-              Icon(Icons.check_circle, color: Colors.green, size: 28),
-              const SizedBox(width: 12),
-              const Text('Service Completed!'),
-            ],
-          ),
-          content: const Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Your service request has been completed and closed.'),
-              SizedBox(height: 16),
-              Text(
-                'What would you like to do next?',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.pop(context); // Close dialog
-                // Return to dashboard
-                Navigator.pushNamedAndRemoveUntil(
-                  context,
-                  AppRoutes.clientDashboard,
-                  (route) => false,
-                );
-              },
-              child: const Text('Return to Dashboard'),
-            ),
-            ElevatedButton.icon(
-              onPressed: () {
-                Navigator.pop(context); // Close dialog
-                // Navigate to request service screen
-                Navigator.pushNamed(context, AppRoutes.clientRequestService);
-              },
-              icon: const Icon(Icons.add_circle),
-              label: const Text('Request Another Service'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: Colors.white,
-              ),
-            ),
-          ],
-        ),
-      );
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Error closing request: $e'),
-          backgroundColor: Colors.red,
-        ),
-      );
+      if (mounted) showError(context, e);
+      return;
+    }
+    if (!nav.mounted) return;
+    final again = await showDialog<bool>(
+      context: nav.context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Service Completed!'),
+        content: const Text(
+            'Your request is closed. You can still rate the mechanic from '
+            'My Bookings in your profile.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Return to Dashboard'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Request Another Service'),
+          ),
+        ],
+      ),
+    );
+    if (!nav.mounted) return;
+    nav.pushNamedAndRemoveUntil(AppRoutes.clientDashboard, (route) => false);
+    if (again == true) {
+      nav.push(MaterialPageRoute(builder: (_) => const ClientRequestServiceScreen()));
     }
   }
 

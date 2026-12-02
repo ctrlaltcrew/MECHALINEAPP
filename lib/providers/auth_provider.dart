@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:mechaline/services/db.dart';
 import 'package:mechaline/services/profile_data.dart';
 import 'package:mechaline/services/notification_service.dart';
+import 'package:mechaline/utils/ui_helpers.dart';
 
 /// Web OAuth client from google-services.json (client_type 3). Supabase checks
 /// the Google ID token's audience against the client IDs set in its dashboard.
@@ -76,6 +77,10 @@ class AuthProvider extends ChangeNotifier {
     }
     if (m.contains('already registered')) return 'An account with this email already exists.';
     if (m.contains('email not confirmed')) return 'Please confirm your email first.';
+    if (m.contains('expired') || m.contains('otp')) {
+      return 'That code is wrong or has expired. Ask for a new one.';
+    }
+    if (e is AuthRetryableFetchException) return friendlyError(e.message);
     return e.message;
   }
 
@@ -103,7 +108,7 @@ class AuthProvider extends ChangeNotifier {
         throw const AuthException('Sign-up needs email confirmation; turn it off in Supabase.');
       }
       await db.from('profiles').insert({
-        'id': user.id, 'name': name, 'email': email, 'phone': phone, 'user_type': userType,
+        'id': user.id, 'name': name, 'phone': phone, 'user_type': userType,
       });
       await _loadOwnProfile();
       _done();
@@ -112,7 +117,7 @@ class AuthProvider extends ChangeNotifier {
       _done(_authMessage(e));
       return false;
     } catch (e) {
-      _done(e.toString());
+      _done(friendlyError(e));
       return false;
     }
   }
@@ -128,7 +133,7 @@ class AuthProvider extends ChangeNotifier {
       // Accounts without a profile (or role) default to client, as before.
       if (await _loadOwnProfile() == null) {
         await db.from('profiles').insert({
-          'id': user.id, 'email': user.email ?? email,
+          'id': user.id,
           'name': displayName ?? 'User', 'phone': '', 'user_type': 'client',
         });
         await _loadOwnProfile();
@@ -139,7 +144,7 @@ class AuthProvider extends ChangeNotifier {
       _done(_authMessage(e));
       return false;
     } catch (e) {
-      _done(e.toString());
+      _done(friendlyError(e));
       return false;
     }
   }
@@ -171,7 +176,7 @@ class AuthProvider extends ChangeNotifier {
       _userProfile = {...?_userProfile, ...updates};
       _done();
     } catch (e) {
-      _done(e.toString());
+      _done(friendlyError(e));
       rethrow;
     }
   }
@@ -195,16 +200,12 @@ class AuthProvider extends ChangeNotifier {
     await db.from('profiles').update({'last_seen': online ? nowIso() : null}).eq('id', id);
   }
 
-  /// GET USER TYPE (null when the user has no profile yet)
+  /// GET USER TYPE (null when the user has no profile yet). Throws when the
+  /// profile can't be loaded, e.g. offline.
   Future<String?> getUserType() async {
     if (!isAuthenticated) return null;
-    try {
-      final p = await _loadOwnProfile();
-      return p?['user_type'] as String?;
-    } catch (e) {
-      debugPrint('getUserType error: $e');
-      return null;
-    }
+    final p = await _loadOwnProfile().timeout(const Duration(seconds: 15));
+    return p?['user_type'] as String?;
   }
 
   /// FETCH USER PROFILE
@@ -241,7 +242,8 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// RESET PASSWORD: emails a link that opens the app to set a new password.
+  /// RESET PASSWORD: emails a 6-digit code (works wherever the email is read)
+  /// and a link that opens the app.
   Future<bool> resetPassword(String email) async {
     try {
       _start();
@@ -252,12 +254,29 @@ class AuthProvider extends ChangeNotifier {
       _done(_authMessage(e));
       return false;
     } catch (e) {
-      _done(e.toString());
+      _done(friendlyError(e));
       return false;
     }
   }
 
-  /// Sets the new password after opening a reset link.
+  /// Signs in with the 6-digit code from the reset email. The app then asks for
+  /// the new password (see main.dart), as it does after opening the link.
+  Future<bool> verifyResetCode(String email, String code) async {
+    try {
+      _start();
+      await db.auth.verifyOTP(type: OtpType.recovery, email: email, token: code);
+      _done();
+      return true;
+    } on AuthException catch (e) {
+      _done(_authMessage(e));
+      return false;
+    } catch (e) {
+      _done(friendlyError(e));
+      return false;
+    }
+  }
+
+  /// Sets the new password after a reset code or link.
   Future<bool> setNewPassword(String password) async {
     try {
       _start();
@@ -266,6 +285,9 @@ class AuthProvider extends ChangeNotifier {
       return true;
     } on AuthException catch (e) {
       _done(_authMessage(e));
+      return false;
+    } catch (e) {
+      _done(friendlyError(e));
       return false;
     }
   }
@@ -312,7 +334,7 @@ class AuthProvider extends ChangeNotifier {
       _done(_authMessage(e));
       return null;
     } catch (e) {
-      _done(e.toString());
+      _done(friendlyError(e));
       return null;
     }
   }
@@ -341,7 +363,6 @@ class AuthProvider extends ChangeNotifier {
       await db.from('profiles').insert({
         'id': user.id,
         'name': displayName ?? '',
-        'email': user.email ?? '',
         'phone': phone ?? '',
         'user_type': userType,
         'profile_image': photoUrl,
@@ -353,7 +374,7 @@ class AuthProvider extends ChangeNotifier {
       _done();
       return true;
     } catch (e) {
-      _done(e.toString());
+      _done(friendlyError(e));
       return false;
     }
   }

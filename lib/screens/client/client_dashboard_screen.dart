@@ -7,9 +7,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:mechaline/services/fare_service.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
-import 'package:url_launcher/url_launcher.dart';
-import 'package:intl/intl.dart';
-import 'package:mechaline/models/service_request.dart';
 import 'package:mechaline/models/user.dart' as app_models;
 import 'package:mechaline/providers/auth_provider.dart';
 import 'package:mechaline/providers/theme_provider.dart';
@@ -17,14 +14,17 @@ import 'package:mechaline/screens/client/client_profile_screen.dart';
 import 'package:mechaline/screens/client/client_request_service_screen.dart';
 import 'package:mechaline/screens/client/client_service_history_screen.dart';
 import 'package:mechaline/screens/client/client_active_request_screen.dart';
-import 'package:mechaline/screens/client/client_chats_list_screen.dart';
-import 'package:mechaline/screens/client/client_chat_screen.dart';
+import 'package:mechaline/screens/common/chats_list_screen.dart';
+import 'package:mechaline/screens/common/chat_screen.dart';
 import 'package:mechaline/screens/client/workshop_details_screen.dart';
 import 'package:mechaline/screens/client/client_bookings_screen.dart';
 import 'package:mechaline/screens/mechanic/mechanic_profile_screen.dart';
 import 'package:mechaline/services/chat_service.dart';
+import 'package:mechaline/services/db.dart';
 import 'package:mechaline/utils/constants.dart';
+import 'package:mechaline/utils/ui_helpers.dart';
 import 'package:mechaline/widgets/client_bottom_nav.dart';
+import 'package:mechaline/widgets/location_off_banner.dart';
 import 'package:mechaline/services/service_request_service.dart';
 import 'package:mechaline/services/location_service.dart';
 
@@ -52,7 +52,6 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
   int _currentIndex = 0;
 
   bool _hasActiveRequest = false;
-  ServiceRequest? _activeRequest;
 
   // Persistent user location
   LatLng? _userLocation;
@@ -60,11 +59,17 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
 
   // Mechanic discovery & street routing
   List<app_models.User> _nearbyMechanics = [];
+  Map<String, double> _distances = {}; // mechanic id → metres
+  Object? _mechanicsError;
+  late final Stream<List<Map<String, dynamic>>> _requests =
+      ServiceRequestService().watchRequests(clientId: currentUid ?? '');
+  late final Stream<List<Map<String, dynamic>>> _fares =
+      FareService().watchClientFares(currentUid ?? '');
   Set<Marker> _markers = {};
   Set<Polyline> _polylines = {};
   BitmapDescriptor? _wrenchIcon;
   bool _isRoutingLoading = false;
-  bool _isLoadingMechanics = false;
+  bool _isLoadingMechanics = true;
   app_models.User? _selectedMechanic;
   double? _routeDistanceKm;
   int? _routeDurationMin;
@@ -85,215 +90,47 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
   }
 
   Future<void> _initData() async {
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final uid = authProvider.uid;
-    final userType = await authProvider.getUserType();
-
+    _loadNearbyMechanics(); // also finds the location
+    _mechanicsRefreshTimer =
+        Timer.periodic(const Duration(seconds: 30), (_) => _loadNearbyMechanics());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkProfileRequirements());
     try {
-      final loc = await LocationService().getCurrentLocation();
-      if (loc.latitude != null && loc.longitude != null) {
-        _userLocation = LatLng(loc.latitude!, loc.longitude!);
-      }
+      final active = await ServiceRequestService().getActiveRequests();
+      if (mounted) setState(() => _hasActiveRequest = active.isNotEmpty);
     } catch (e) {
-      debugPrint('Error getting initial location: $e');
-    } finally {
-      if (mounted) {
-        setState(() => _isLoadingLocation = false);
-      }
+      debugPrint('Active requests not loaded: $e');
     }
+  }
 
-    if (uid != null && userType != null) {
-      final activeRequests = await ServiceRequestService().getActiveRequests();
-      setState(() {
-        _hasActiveRequest = activeRequests.isNotEmpty;
-        // ✅ Just assign the first ServiceRequest object
-        _activeRequest =
-            activeRequests.isNotEmpty ? activeRequests.first : null;
-      });
+  void _openScreen(Widget screen) =>
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
 
-      // Load mechanics on map, then keep positions/online status fresh
-      _loadNearbyMechanics();
-      _mechanicsRefreshTimer ??= Timer.periodic(
-          const Duration(seconds: 30), (_) => _loadNearbyMechanics());
+  void _openRequestForm({String? service, bool cargo = false}) =>
+      _openScreen(ClientRequestServiceScreen(
+          preselectedServices: service == null ? null : [service], needsCargo: cargo));
 
-      // Check for mandatory profile fields
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _checkProfileRequirements();
-      });
+  String get _mechanicsText {
+    if (_nearbyMechanics.isNotEmpty) {
+      final n = _nearbyMechanics.length;
+      return '$n ${n == 1 ? 'mechanic' : 'mechanics'} found near you';
     }
+    if (_isLoadingMechanics) return 'Looking for mechanics…';
+    if (_mechanicsError != null) return friendlyError(_mechanicsError);
+    return 'No mechanics near you yet';
   }
 
   @override
   Widget build(BuildContext context) {
-    final themeProvider = Provider.of<ThemeProvider>(context);
-    final isDarkMode = themeProvider.isDarkMode;
-
     return PopScope(
       canPop: false,
-      onPopInvoked: (didPop) async {
-        if (didPop) return;
-        // Show confirmation dialog before exiting app
-        final shouldExit = await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('Exit App'),
-            content: const Text('Do you want to exit MechaLine?'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('Cancel'),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('Exit'),
-              ),
-            ],
-          ),
-        );
-        if (shouldExit == true && context.mounted) {
-          Navigator.of(context).pop();
-        }
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) confirmExit(context);
       },
       child: Scaffold(
-        appBar: (_currentIndex == 0 ||
-                _currentIndex == 1 ||
-                _currentIndex == 2 ||
-                _currentIndex == 3 ||
-                _currentIndex == 4)
-            ? null
-            : AppBar(
-                automaticallyImplyLeading: false,
-                title: Text(
-                  _getAppBarTitle(),
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                actions: [
-                  IconButton(
-                    icon: Icon(isDarkMode ? Icons.light_mode : Icons.dark_mode),
-                    onPressed: () => themeProvider.toggleTheme(),
-                  ),
-                  Consumer<AuthProvider>(
-                    builder: (context, authProvider, _) {
-                      final uid = authProvider.uid;
-                      if (uid == null) return const SizedBox.shrink();
-
-                      return StreamBuilder<List<Map<String, dynamic>>>(
-                        stream: ServiceRequestService().watchRequests(clientId: uid),
-                        builder: (context, requestSnapshot) {
-                          return StreamBuilder<List<Map<String, dynamic>>>(
-                            stream: FareService().watchClientFares(uid),
-                            builder: (context, fareSnapshot) {
-                              bool hasPendingFareReview = false;
-
-                              if (requestSnapshot.hasData &&
-                                  fareSnapshot.hasData &&
-                                  requestSnapshot.data!.isNotEmpty) {
-                                final clientRequestIds = requestSnapshot.data!
-                                    .map((d) => d['id'])
-                                    .toSet();
-
-                                for (final data in fareSnapshot.data!) {
-                                  final reqId = data['service_request_id'];
-                                  if (clientRequestIds.contains(reqId)) {
-                                    final clientConfirmed =
-                                        data['client_confirmed'] ?? false;
-                                    final mechanicConfirmed =
-                                        data['mechanic_confirmed'] ?? false;
-                                    if (mechanicConfirmed && !clientConfirmed) {
-                                      hasPendingFareReview = true;
-                                      break;
-                                    }
-                                  }
-                                }
-                              }
-
-                              return IconButton(
-                                icon: Stack(
-                                  children: [
-                                    const Icon(Icons.attach_money, size: 28),
-                                    if (hasPendingFareReview)
-                                      Positioned(
-                                        right: 0,
-                                        top: 0,
-                                        child: Container(
-                                          padding: const EdgeInsets.all(4),
-                                          decoration: const BoxDecoration(
-                                            color: Colors.red,
-                                            shape: BoxShape.circle,
-                                          ),
-                                          child: const Text(
-                                            '!',
-                                            style: TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                                onPressed: () {
-                                  if (authProvider.isAuthenticated) {
-                                    _showServiceRequestsSelector(
-                                        context, authProvider.uid!);
-                                  }
-                                },
-                                tooltip: hasPendingFareReview
-                                    ? 'New Fare Proposal - Review Required'
-                                    : 'View Service Requests & Fares',
-                              );
-                            },
-                          );
-                        },
-                      );
-                    },
-                  ),
-                  Consumer<AuthProvider>(
-                    builder: (context, authProvider, child) {
-                      return FutureBuilder<Map<String, dynamic>?>(
-                        future: authProvider.getUserProfile().catchError((e) {
-                          debugPrint('Error getting user profile: $e');
-                          return null;
-                        }),
-                        builder: (context, snapshot) {
-                          final name = snapshot.data?['name'] ?? 'User';
-                          return IconButton(
-                            icon: CircleAvatar(
-                              radius: 16,
-                              backgroundColor: AppColors.primary,
-                              child: Text(
-                                name.isNotEmpty ? name[0].toUpperCase() : 'U',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                            onPressed: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => const ClientProfileScreen(),
-                                ),
-                              );
-                            },
-                          );
-                        },
-                      );
-                    },
-                  ),
-                ],
-              ),
         body: _buildBody(),
         floatingActionButton: _currentIndex == 0 && !_hasActiveRequest
             ? FloatingActionButton.extended(
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => const ClientRequestServiceScreen(),
-                    ),
-                  );
-                },
+                onPressed: _openRequestForm,
                 backgroundColor: AppColors.primary,
                 foregroundColor: Colors.white,
                 icon: const Icon(Icons.build),
@@ -315,23 +152,6 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
     );
   }
 
-  String _getAppBarTitle() {
-    switch (_currentIndex) {
-      case 0:
-        return 'Home';
-      case 1:
-        return 'Explore Mechanics';
-      case 2:
-        return 'My Bookings';
-      case 3:
-        return 'My Chats';
-      case 4:
-        return 'Profile';
-      default:
-        return 'MechaLine';
-    }
-  }
-
   Widget _buildBody() {
     switch (_currentIndex) {
       case 0:
@@ -341,48 +161,52 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                   Container(
                     width: double.infinity,
                     color: AppColors.primary,
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 6),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        TextButton.icon(
-                          onPressed: () {
-                            setState(() => _hasActiveRequest = false);
-                          },
-                          icon: const Icon(Icons.arrow_back,
-                              color: Colors.white, size: 20),
-                          label: const Text(
-                            'Back to Dashboard',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13,
+                    child: SafeArea(
+                      bottom: false,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: TextButton.icon(
+                              onPressed: () =>
+                                  setState(() => _hasActiveRequest = false),
+                              icon: const Icon(Icons.arrow_back,
+                                  color: Colors.white, size: 20),
+                              label: const Text(
+                                'Back to Dashboard',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                ),
+                              ),
                             ),
                           ),
-                        ),
-                        TextButton.icon(
-                          onPressed: () {
-                            final authProvider = Provider.of<AuthProvider>(
-                                context,
-                                listen: false);
-                            if (authProvider.isAuthenticated) {
-                              _showServiceRequestsSelector(
-                                  context, authProvider.uid!);
-                            }
-                          },
-                          icon: const Icon(Icons.list_alt,
-                              color: Colors.white, size: 18),
-                          label: const Text(
-                            'All Requests',
-                            style: TextStyle(
-                                color: Colors.white, fontSize: 12),
+                          Expanded(
+                            child: TextButton.icon(
+                              onPressed: () =>
+                                  _openScreen(const ClientServiceHistoryScreen()),
+                              icon: const Icon(Icons.list_alt,
+                                  color: Colors.white, size: 18),
+                              label: const Text(
+                                'All Requests',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: Colors.white, fontSize: 13),
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
-                  const Expanded(child: ClientActiveRequestScreen()),
+                  // The bar above already leaves room for the status bar.
+                  Expanded(
+                      child: MediaQuery.removePadding(
+                          context: context,
+                          removeTop: true,
+                          child: const ClientActiveRequestScreen())),
                 ],
               )
             : _buildDashboardHomeView();
@@ -391,7 +215,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
       case 2:
         return const ClientBookingsScreen();
       case 3:
-        return const ClientChatsListScreen();
+        return const ChatsListScreen();
       case 4:
         return const ClientProfileScreen();
       default:
@@ -412,8 +236,8 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
           color: AppColors.primary,
           child: SingleChildScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
-            padding:
-                const EdgeInsets.symmetric(horizontal: 20.0, vertical: 16.0),
+            // room at the end for the floating button
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 88),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -421,6 +245,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                 _buildTopHeader(context, isDarkMode),
 
                 const SizedBox(height: 24),
+                const LocationOffBanner(),
 
                 // 2. Large Bold Headline Hero Section
                 Text(
@@ -517,56 +342,28 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                         title: 'Battery\nReplacement',
                         subtitle: 'Replace battery with top mechanics',
                         isDarkMode: isDarkMode,
-                        onTap: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) =>
-                                  const ClientRequestServiceScreen(),
-                            ),
-                          );
-                        },
+                        onTap: () => _openRequestForm(service: 'Battery Replacement'),
                       ),
                       _buildServiceCard(
                         icon: Icons.minor_crash,
                         title: 'Engine\nReplacement',
                         subtitle: 'Repair your engine with senior mechanics',
                         isDarkMode: isDarkMode,
-                        onTap: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) =>
-                                  const ClientRequestServiceScreen(),
-                            ),
-                          );
-                        },
+                        onTap: () => _openRequestForm(service: 'Engine Replacement'),
                       ),
                       _buildServiceCard(
                         icon: Icons.build,
                         title: 'Full Car\nService',
-                        subtitle: 'Replace battery with top mechanics',
+                        subtitle: 'Complete check and tune-up',
                         isDarkMode: isDarkMode,
-                        onTap: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) =>
-                                  const ClientRequestServiceScreen(),
-                            ),
-                          );
-                        },
+                        onTap: () => _openRequestForm(service: 'Full Car Service'),
                       ),
                       _buildServiceCard(
                         icon: Icons.local_shipping,
                         title: 'Cargo &\nTowing',
                         subtitle: 'Reliable towing & heavy assistance',
                         isDarkMode: isDarkMode,
-                        onTap: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) =>
-                                  const ClientRequestServiceScreen(),
-                            ),
-                          );
-                        },
+                        onTap: () => _openRequestForm(service: 'Cargo & Towing', cargo: true),
                       ),
                     ],
                   ),
@@ -579,13 +376,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                   width: double.infinity,
                   height: 56,
                   child: ElevatedButton(
-                    onPressed: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => const ClientRequestServiceScreen(),
-                        ),
-                      );
-                    },
+                    onPressed: _openRequestForm,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.primary,
                       foregroundColor: Colors.white,
@@ -609,9 +400,8 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
 
                 // 6. "Near by mechanics" Header Row & Map Preview
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Column(
+                    Expanded(child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
@@ -626,7 +416,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '${_nearbyMechanics.isNotEmpty ? _nearbyMechanics.length : 8} mechanics found near you',
+                          _mechanicsText,
                           style: TextStyle(
                             fontSize: 12,
                             color:
@@ -634,7 +424,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                           ),
                         ),
                       ],
-                    ),
+                    )),
                     IconButton(
                       icon: Icon(
                         Icons.tune,
@@ -643,7 +433,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                             : const Color(0xFF1E1E1E),
                       ),
                       onPressed: _searchNearbyMechanics,
-                      tooltip: 'Filter mechanics',
+                      tooltip: 'List mechanics',
                     ),
                   ],
                 ),
@@ -710,52 +500,20 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
       builder: (context, authProvider, _) {
         final uid = authProvider.uid;
 
-        return FutureBuilder<Map<String, dynamic>?>(
-          future: authProvider.getUserProfile().catchError((e) {
-            debugPrint('Error getting user profile: $e');
-            return null;
-          }),
-          builder: (context, snapshot) {
-            final fullName = snapshot.data?['name'] ??
-                authProvider.displayName ??
-                'John';
-            final firstName = fullName.trim().isNotEmpty
-                ? fullName.trim().split(' ').first
-                : 'User';
-            final profileImg = snapshot.data?['profileImage'] ??
-                snapshot.data?['avatar'] as String?;
+        final profile = authProvider.userProfile;
+        final fullName = '${profile?['name'] ?? authProvider.displayName ?? ''}'.trim();
+        final firstName = fullName.split(' ').first;
 
             return Row(
               children: [
                 // Avatar
-                GestureDetector(
-                  onTap: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => const ClientProfileScreen(),
-                      ),
-                    );
-                  },
-                  child: CircleAvatar(
-                    radius: 22,
-                    backgroundColor:
-                        isDarkMode ? Colors.grey[800] : const Color(0xFF1E1E1E),
-                    backgroundImage:
-                        profileImg != null && profileImg.isNotEmpty
-                            ? NetworkImage(profileImg)
-                            : null,
-                    child: profileImg == null || profileImg.isEmpty
-                        ? Text(
-                            firstName.isNotEmpty
-                                ? firstName[0].toUpperCase()
-                                : 'U',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 18,
-                            ),
-                          )
-                        : null,
+                InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: () => _openScreen(const ClientProfileScreen()),
+                  child: Semantics(
+                    label: 'My profile',
+                    child: Avatar(
+                        image: profile?['profile_image'], name: fullName, radius: 24),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -766,7 +524,9 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        'Hey! $firstName',
+                        firstName.isEmpty ? 'Hey!' : 'Hey! $firstName',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
@@ -791,10 +551,10 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                 // Top Right Action Buttons: Dollar Sign Corner & Bell Corner
                 if (uid != null)
                   StreamBuilder<List<Map<String, dynamic>>>(
-                    stream: ServiceRequestService().watchRequests(clientId: uid),
+                    stream: _requests,
                     builder: (context, requestSnapshot) {
                       return StreamBuilder<List<Map<String, dynamic>>>(
-                        stream: FareService().watchClientFares(uid),
+                        stream: _fares,
                         builder: (context, fareSnapshot) {
                           bool hasPendingFareReview = false;
                           int activeRequestCount = 0;
@@ -843,10 +603,9 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                                     : Colors.green,
                                 isDarkMode: isDarkMode,
                                 tooltip: 'Active Requests & Fares',
-                                onTap: () => _showServiceRequestsSelector(
-                                    context, uid),
+                                onTap: () =>
+                                    _openScreen(const ClientServiceHistoryScreen()),
                               ),
-                              const SizedBox(width: 8),
                               // Bell Icon Corner Button (Notifications / Active Request Alert)
                               _buildCircularHeaderButton(
                                 icon: Icons.notifications_none_outlined,
@@ -854,17 +613,9 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                                 badgeColor: AppColors.primary,
                                 isDarkMode: isDarkMode,
                                 tooltip: 'Notifications',
-                                onTap: () {
-                                  if (_hasActiveRequest) {
-                                    setState(() {
-                                      _currentIndex = 0;
-                                    });
-                                  } else {
-                                    _showServiceRequestsSelector(context, uid);
-                                  }
-                                },
+                                onTap: () =>
+                                    _openScreen(const ClientServiceHistoryScreen()),
                               ),
-                              const SizedBox(width: 4),
                               // Theme Toggle Button
                               IconButton(
                                 icon: Icon(
@@ -887,8 +638,6 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                   ),
               ],
             );
-          },
-        );
       },
     );
   }
@@ -909,6 +658,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
         child: Container(
           width: 40,
           height: 40,
+          margin: const EdgeInsets.all(4),
           decoration: BoxDecoration(
             color: isDarkMode
                 ? const Color(0xFF2C2C2E)
@@ -1054,12 +804,8 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
       zoomControlsEnabled: false,
       mapType: MapType.normal,
       markers: _markers,
-      onMapCreated: (controller) {
-        _mapController = controller;
-        if (isDarkMode) {
-          controller.setMapStyle(_darkMapStyle);
-        }
-      },
+      style: isDarkMode ? _darkMapStyle : null,
+      onMapCreated: (controller) => _mapController = controller,
     );
   }
 
@@ -1103,86 +849,6 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
     final img = await pictureRecorder.endRecording().toImage(64, 64);
     final data = await img.toByteData(format: ui.ImageByteFormat.png);
     return BitmapDescriptor.bytes(data!.buffer.asUint8List());
-  }
-
-  List<app_models.User> _getFallbackDemoMechanics(double lat, double lng) {
-    return [
-      app_models.User(
-        id: 'demo_shop_1',
-        name: 'Auto Mach shop',
-        email: 'automach@example.com',
-        userType: 'mechanic',
-        shopName: 'Auto Mach shop',
-        address: 'Johar Town, Lahore',
-        rating: 4.7,
-        phone: '+923001234567',
-        isOnline: true,
-        profileImage:
-            'https://images.unsplash.com/photo-1486006920555-c77dce18193b?q=80&w=600&auto=format&fit=crop',
-        location: {'lat': lat + 0.0120, 'lng': lng - 0.0100},
-        skills: ['General Repair', 'Diagnostics', 'Engine Repair'],
-      ),
-      app_models.User(
-        id: 'demo_shop_2',
-        name: 'Al Makkah Autos',
-        email: 'almakkah@example.com',
-        userType: 'mechanic',
-        shopName: 'Al Makkah Autos',
-        address: 'Gulberg H-3, Lahore',
-        rating: 4.8,
-        phone: '+923007654321',
-        isOnline: true,
-        profileImage:
-            'https://images.unsplash.com/photo-1617814076367-b759c7d7e738?q=80&w=600&auto=format&fit=crop',
-        location: {'lat': lat - 0.0110, 'lng': lng + 0.0140},
-        skills: ['Auto Electrician', 'Battery Replacement', 'AC Repair'],
-      ),
-      app_models.User(
-        id: 'demo_shop_3',
-        name: 'Auto Spot',
-        email: 'autospot@example.com',
-        userType: 'mechanic',
-        shopName: 'Auto Spot',
-        address: 'Johar Town, Lahore',
-        rating: 4.7,
-        phone: '+923009876543',
-        isOnline: true,
-        profileImage:
-            'https://images.unsplash.com/photo-1517524008697-84bbe3c3fd98?q=80&w=600&auto=format&fit=crop',
-        location: {'lat': lat + 0.0180, 'lng': lng + 0.0120},
-        skills: ['Oil Change', 'Tune-up', 'Wheel Alignment'],
-      ),
-      app_models.User(
-        id: 'demo_shop_4',
-        name: 'Lahore Auto Care',
-        email: 'lahoreautocare@example.com',
-        userType: 'mechanic',
-        shopName: 'Lahore Auto Care',
-        address: 'Anarkali, Lahore',
-        rating: 4.9,
-        phone: '+923005551212',
-        isOnline: true,
-        profileImage:
-            'https://images.unsplash.com/photo-1503376780353-7e6692767b70?q=80&w=600&auto=format&fit=crop',
-        location: {'lat': lat - 0.0150, 'lng': lng - 0.0130},
-        skills: ['Suspension', 'Brake Repair', 'Car Wash'],
-      ),
-      app_models.User(
-        id: 'demo_shop_5',
-        name: 'Pak Mechanic Workshop',
-        email: 'pakmechanic@example.com',
-        userType: 'mechanic',
-        shopName: 'Pak Mechanic Workshop',
-        address: 'Mall Rd, Lahore',
-        rating: 4.6,
-        phone: '+923004443322',
-        isOnline: true,
-        profileImage:
-            'https://images.unsplash.com/photo-1580273916550-e323be2ae537?q=80&w=600&auto=format&fit=crop',
-        location: {'lat': lat + 0.0070, 'lng': lng - 0.0220},
-        skills: ['Engine Overhaul', 'Transmission', 'Car Inspection'],
-      ),
-    ];
   }
 
   Future<_RouteInfo> _fetchStreetRoute(LatLng start, LatLng dest) async {
@@ -1261,7 +927,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
     LatLng userPos = _userLocation ??
         const LatLng(AppConstants.defaultLatitude, AppConstants.defaultLongitude);
     try {
-      final loc = await LocationService().getCurrentLocation();
+      final loc = await LocationService().getCurrentLocation(orSaved: true);
       if (loc.latitude != null && loc.longitude != null) {
         userPos = LatLng(loc.latitude!, loc.longitude!);
         _userLocation = userPos;
@@ -1367,12 +1033,8 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
           markers: _markers,
           polylines: _polylines,
           padding: const EdgeInsets.only(top: 100, bottom: 270),
-          onMapCreated: (controller) {
-            _mapController = controller;
-            if (isDarkMode) {
-              controller.setMapStyle(_darkMapStyle);
-            }
-          },
+          style: isDarkMode ? _darkMapStyle : null,
+          onMapCreated: (controller) => _mapController = controller,
         ),
 
             // Top Search Bar Overlay
@@ -1565,7 +1227,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                                           ? _selectedMechanic!.shopName!
                                           : (_selectedMechanic!.name.isNotEmpty
                                               ? _selectedMechanic!.name
-                                              : 'Auto Mech shop'),
+                                              : 'Workshop'),
                                       style: TextStyle(
                                         fontSize: 16,
                                         fontWeight: FontWeight.w800,
@@ -1588,7 +1250,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                                                         .address?.isNotEmpty ==
                                                     true
                                                 ? _selectedMechanic!.address!
-                                                : 'Johar Town, Lahore',
+                                                : 'No address given',
                                             style: TextStyle(
                                               fontSize: 11,
                                               color: isDarkMode
@@ -1614,9 +1276,9 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                                       : const Color(0xFF1E1E1E),
                                   borderRadius: BorderRadius.circular(10),
                                 ),
-                                child: const Text(
-                                  'Online',
-                                  style: TextStyle(
+                                child: Text(
+                                  _selectedMechanic!.isOnline ? 'Online' : 'Offline',
+                                  style: const TextStyle(
                                     fontSize: 9,
                                     fontWeight: FontWeight.bold,
                                     color: Colors.white,
@@ -1705,11 +1367,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                                         size: 14, color: Colors.amber),
                                     const SizedBox(width: 4),
                                     Text(
-                                      _selectedMechanic!.rating != null &&
-                                              _selectedMechanic!.rating! > 0
-                                          ? _selectedMechanic!.rating!
-                                              .toStringAsFixed(1)
-                                          : '4.7',
+                                      ratingLabel(_selectedMechanic!.rating),
                                       style: TextStyle(
                                         fontSize: 12,
                                         fontWeight: FontWeight.bold,
@@ -1845,6 +1503,18 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                   ],
                 ),
               )
+            else if (_nearbyMechanics.isEmpty)
+              Positioned(
+                bottom: 24,
+                left: 16,
+                right: 16,
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Text(_mechanicsText, textAlign: TextAlign.center),
+                  ),
+                ),
+              )
             else
               // Bottom Left-to-Right Scrollable Shops Listing
               Positioned(
@@ -1852,7 +1522,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                 left: 0,
                 right: 0,
                 child: SizedBox(
-                  height: 255,
+                  height: 235,
                   child: ListView.separated(
                     controller: _horizontalExploreScrollController,
                     scrollDirection: Axis.horizontal,
@@ -1866,10 +1536,11 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                           ? mechanic.shopName!
                           : (mechanic.name.isNotEmpty
                               ? mechanic.name
-                              : 'Auto Mech shop');
+                              : 'Workshop');
                       final locationStr = mechanic.address?.isNotEmpty == true
                           ? mechanic.address!
-                          : 'Johar Town, Lahore';
+                          : 'No address given';
+                      final meters = _distances[mechanic.id];
 
                       return _buildHorizontalExploreShopCard(
                         context: context,
@@ -1877,15 +1548,10 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                         mechanic: mechanic,
                         shopName: shopName,
                         location: locationStr,
-                        rating: mechanic.rating != null && mechanic.rating! > 0
-                            ? mechanic.rating!.toStringAsFixed(1)
-                            : '4.7',
-                        eta: '${(index + 1) * 5 + 15} min',
-                        distance: '${(index + 1) * 0.8} km',
-                        services: (mechanic.skills != null &&
-                                mechanic.skills!.isNotEmpty)
-                            ? mechanic.skills!.take(2).join(', ')
-                            : 'General Repair, Diagnostics',
+                        rating: ratingLabel(mechanic.rating),
+                        travel: meters == null
+                            ? '-'
+                            : '${distanceLabel(meters)} · ${etaLabel(meters)}',
                         phone: mechanic.phone,
                         coverImageUrl: mechanic.profileImage,
                         isOnline: mechanic.isOnline,
@@ -1905,9 +1571,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
     required String shopName,
     required String location,
     required String rating,
-    required String eta,
-    required String distance,
-    required String services,
+    required String travel,
     String? phone,
     String? coverImageUrl,
     bool isOnline = true,
@@ -1939,7 +1603,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               // Top Cover Banner Image
-              ClipRRect(
+              Stack(children: [ClipRRect(
                 borderRadius:
                     const BorderRadius.vertical(top: Radius.circular(20)),
                 child: Container(
@@ -1947,8 +1611,8 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                   width: double.infinity,
                   color: const Color(0xFF1C2833),
                   child: coverImageUrl != null && coverImageUrl.isNotEmpty
-                      ? Image.network(
-                          coverImageUrl,
+                      ? Image(
+                          image: photo(coverImageUrl),
                           height: 90,
                           width: double.infinity,
                           fit: BoxFit.cover,
@@ -1958,6 +1622,18 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                       : _buildExplorePlaceholderCover(),
                 ),
               ),
+                if (phone != null && phone.isNotEmpty)
+                  Positioned(
+                    top: 2,
+                    right: 2,
+                    child: IconButton(
+                      tooltip: 'Call $shopName',
+                      onPressed: () => callNumber(context, phone),
+                      style: IconButton.styleFrom(backgroundColor: Colors.black54),
+                      icon: const Icon(Icons.phone, size: 20, color: Colors.white),
+                    ),
+                  ),
+              ]),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 child: Column(
@@ -1986,27 +1662,6 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                             ),
                           ),
                         ),
-                        if (phone != null && phone.isNotEmpty)
-                          InkWell(
-                            onTap: () => _callMechanic(phone),
-                            borderRadius: BorderRadius.circular(15),
-                            child: Container(
-                              padding: const EdgeInsets.all(4),
-                              decoration: BoxDecoration(
-                                color: isDarkMode
-                                    ? Colors.white12
-                                    : const Color(0xFFF2F2F7),
-                                shape: BoxShape.circle,
-                              ),
-                              child: Icon(
-                                Icons.phone,
-                                size: 13,
-                                color: isDarkMode
-                                    ? Colors.white70
-                                    : const Color(0xFF1E1E1E),
-                              ),
-                            ),
-                          ),
                       ],
                     ),
                     const SizedBox(height: 3),
@@ -2069,6 +1724,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                       child: Row(
                         children: [
                           Expanded(
+                            flex: 2,
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
@@ -2081,7 +1737,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                                 ),
                                 const SizedBox(width: 3),
                                 Text(
-                                  eta,
+                                  travel,
                                   style: TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.bold,
@@ -2200,70 +1856,14 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
 
   Future<void> _searchNearbyMechanics() async {
     try {
-      final location = await LocationService().getCurrentLocation();
-      final lat = location.latitude ?? AppConstants.defaultLatitude;
-      final lng = location.longitude ?? AppConstants.defaultLongitude;
-
-      final mechanicsData = await ServiceRequestService().getNearbyMechanics(
-        latitude: lat,
-        longitude: lng,
-        radiusKm: 30.0,
-      );
-
+      await _loadNearbyMechanics();
       if (!mounted) return;
-
-      List<app_models.User> mechanics =
-          mechanicsData.map((data) => data['user'] as app_models.User).toList();
-
-      if (mechanics.isEmpty) {
-        mechanics = _getFallbackDemoMechanics(lat, lng);
+      if (_mechanicsError != null) {
+        showError(context, _mechanicsError);
+        return;
       }
-
-      // Convert to User objects and generate map markers
-      final Set<Marker> markers = {};
-
-      if (_wrenchIcon == null) {
-        try {
-          _wrenchIcon = await _createWrenchMarkerIcon();
-        } catch (_) {}
-      }
-
-      for (var mechanic in mechanics) {
-        if (mechanic.location != null) {
-          final latRaw =
-              mechanic.location!['lat'] ?? mechanic.location!['latitude'];
-          final lngRaw =
-              mechanic.location!['lng'] ?? mechanic.location!['longitude'];
-          final mLat = latRaw != null ? double.tryParse(latRaw.toString()) : null;
-          final mLng = lngRaw != null ? double.tryParse(lngRaw.toString()) : null;
-
-          if (mLat != null && mLng != null && (mLat != 0.0 || mLng != 0.0)) {
-            markers.add(
-              Marker(
-                markerId: MarkerId('mechanic_${mechanic.id}'),
-                position: LatLng(mLat, mLng),
-                icon: _wrenchIcon ??
-                    BitmapDescriptor.defaultMarkerWithHue(
-                      BitmapDescriptor.hueOrange,
-                    ),
-                infoWindow: InfoWindow(
-                  title: mechanic.shopName?.isNotEmpty == true
-                      ? mechanic.shopName!
-                      : (mechanic.name.isNotEmpty ? mechanic.name : 'Mechanic'),
-                  snippet: 'Tap to view route & details',
-                  onTap: () => _selectShopMechanic(mechanic),
-                ),
-                onTap: () => _selectShopMechanic(mechanic),
-              ),
-            );
-          }
-        }
-      }
-
-      setState(() {
-        _nearbyMechanics = mechanics;
-        _markers = markers;
-      });
+      final mechanics = _nearbyMechanics;
+      final markers = _markers;
 
       // Animate map camera to center on first mechanic if available
       if (_mapController != null && markers.isNotEmpty) {
@@ -2325,20 +1925,16 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                     ],
                   ),
                   const Divider(),
+                  if (mechanics.isEmpty) Text(_mechanicsText),
                   Expanded(
                     child: ListView.separated(
                       controller: scrollController,
-                      itemCount: mechanicsData.length,
+                      itemCount: mechanics.length,
                       separatorBuilder: (_, __) => const SizedBox(height: 12),
                       itemBuilder: (context, index) {
-                        final entry = mechanicsData[index];
-                        final m = entry['user'] as app_models.User;
-                        final distanceMeters = entry['distanceMeters'] as double?;
-                        final distanceKm = distanceMeters != null
-                            ? (distanceMeters / 1000.0)
-                            : null;
-                        final averageRating = entry['rating'] as double? ?? 0.0;
-                        final reviewCount = entry['reviewCount'] as int? ?? 0;
+                        final m = mechanics[index];
+                        final meters = _distances[m.id];
+                        final reviewCount = m.totalReviews ?? 0;
 
                         final latRaw = m.location?['lat'] ?? m.location?['latitude'];
                         final lngRaw = m.location?['lng'] ?? m.location?['longitude'];
@@ -2363,24 +1959,8 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                                 // Header: Avatar, Name, Rating, Distance
                                 Row(
                                   children: [
-                                    CircleAvatar(
-                                      radius: 26,
-                                      backgroundColor: AppColors.primary,
-                                      backgroundImage: m.profileImage != null
-                                          ? NetworkImage(m.profileImage!)
-                                          : null,
-                                      child: m.profileImage == null
-                                          ? Text(
-                                              (m.name.isNotEmpty ? m.name[0] : 'M')
-                                                  .toUpperCase(),
-                                              style: const TextStyle(
-                                                color: Colors.white,
-                                                fontWeight: FontWeight.bold,
-                                                fontSize: 18,
-                                              ),
-                                            )
-                                          : null,
-                                    ),
+                                    Avatar(
+                                        image: m.profileImage, name: m.name, radius: 26),
                                     const SizedBox(width: 12),
                                     Expanded(
                                       child: Column(
@@ -2403,8 +1983,8 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                                                   color: Colors.amber, size: 16),
                                               const SizedBox(width: 4),
                                               Text(
-                                                averageRating > 0
-                                                    ? '${averageRating.toStringAsFixed(1)} ($reviewCount reviews)'
+                                                reviewCount > 0
+                                                    ? '${ratingLabel(m.rating)} ($reviewCount reviews)'
                                                     : 'No reviews yet',
                                                 style: TextStyle(
                                                   fontSize: 12,
@@ -2418,7 +1998,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                                         ],
                                       ),
                                     ),
-                                    if (distanceKm != null)
+                                    if (meters != null)
                                       Container(
                                         padding: const EdgeInsets.symmetric(
                                             horizontal: 10, vertical: 6),
@@ -2433,7 +2013,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                                                 size: 12, color: AppColors.primary),
                                             const SizedBox(width: 4),
                                             Text(
-                                              '${distanceKm.toStringAsFixed(1)} km',
+                                              distanceLabel(meters),
                                               style: const TextStyle(
                                                 fontSize: 12,
                                                 fontWeight: FontWeight.bold,
@@ -2458,7 +2038,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                                     const SizedBox(width: 8),
                                     Expanded(
                                       child: Text(
-                                        'Shop: ${m.shopName?.isNotEmpty == true ? m.shopName! : 'Auto Workshop'}',
+                                        'Shop: ${m.shopName?.isNotEmpty == true ? m.shopName! : m.name}',
                                         style: TextStyle(
                                           fontSize: 13,
                                           fontWeight: FontWeight.w600,
@@ -2571,10 +2151,12 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                                               ),
                                               child: Text(
                                                 skill,
-                                                style: const TextStyle(
+                                                style: TextStyle(
                                                   fontSize: 11,
                                                   fontWeight: FontWeight.w500,
-                                                  color: AppColors.primary,
+                                                  color: isDarkMode
+                                                      ? Colors.white
+                                                      : AppColors.primary,
                                                 ),
                                               ),
                                             ))
@@ -2622,7 +2204,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                                       Expanded(
                                         child: ElevatedButton.icon(
                                           onPressed: () =>
-                                              _callMechanic(m.phone),
+                                              callNumber(context, m.phone),
                                           icon: const Icon(Icons.phone,
                                               size: 16),
                                           label: const Text('Call',
@@ -2682,27 +2264,22 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
         },
       );
     } catch (e) {
-      debugPrint('Error searching mechanics: $e');
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Error: $e')));
-      }
+      if (mounted) showError(context, e);
     }
   }
 
   // Load nearby mechanics and show on map
   Future<void> _loadNearbyMechanics() async {
     if (!mounted) return;
-    // Only show the spinner on first load, not on background refreshes
-    if (_nearbyMechanics.isEmpty) setState(() => _isLoadingMechanics = true);
-
     try {
-      final location = await LocationService().getCurrentLocation();
-      final lat = location.latitude ?? AppConstants.defaultLatitude;
-      final lng = location.longitude ?? AppConstants.defaultLongitude;
-      if (location.latitude != null && location.longitude != null) {
+      final location = await LocationService().getCurrentLocation(orSaved: true);
+      final lat = location.latitude!;
+      final lng = location.longitude!;
+      if (!mounted) return;
+      if (_userLocation == null) {
+        setState(() => _userLocation = LatLng(lat, lng)); // the map can show already
+      } else {
         _userLocation = LatLng(lat, lng);
-        _isLoadingLocation = false;
       }
 
       final mechanicsData = await ServiceRequestService().getNearbyMechanics(
@@ -2711,12 +2288,8 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
         radiusKm: 30.0,
       );
 
-      List<app_models.User> mechanics =
+      final mechanics =
           mechanicsData.map((data) => data['user'] as app_models.User).toList();
-
-      if (mechanics.isEmpty) {
-        mechanics = _getFallbackDemoMechanics(lat, lng);
-      }
 
       // Create markers for mechanics
       final Set<Marker> markers = {};
@@ -2760,12 +2333,23 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
       if (!mounted) return;
       setState(() {
         _nearbyMechanics = mechanics;
+        _distances = {
+          for (final d in mechanicsData)
+            (d['user'] as app_models.User).id: d['distanceMeters'] as double
+        };
+        _mechanicsError = null;
         _markers = markers;
-        _isLoadingMechanics = false;
       });
     } catch (e) {
       debugPrint('Error loading mechanics: $e');
-      if (mounted) setState(() => _isLoadingMechanics = false);
+      _mechanicsError = e; // mechanics loaded earlier stay on screen
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoadingLocation = false;
+          _isLoadingMechanics = false;
+        });
+      }
     }
   }
 
@@ -2811,20 +2395,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
               // Profile section
               Row(
                 children: [
-                  CircleAvatar(
-                    radius: 40,
-                    backgroundColor: AppColors.primary,
-                    child: Text(
-                      mechanic.name.isNotEmpty
-                          ? mechanic.name[0].toUpperCase()
-                          : 'M',
-                      style: const TextStyle(
-                        fontSize: 32,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
+                  Avatar(image: mechanic.profileImage, name: mechanic.name, radius: 40),
                   const SizedBox(width: 16),
                   Expanded(
                     child: Column(
@@ -2855,7 +2426,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                                 color: Colors.amber, size: 20),
                             const SizedBox(width: 4),
                             Text(
-                              '${mechanic.rating?.toStringAsFixed(1) ?? '0.0'} (${mechanic.totalReviews ?? 0} reviews)',
+                              '${ratingLabel(mechanic.rating)} (${mechanic.totalReviews ?? 0} reviews)',
                               style: TextStyle(
                                 color: isDarkMode
                                     ? Colors.white70
@@ -2961,7 +2532,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                   // Call Button
                   Expanded(
                     child: ElevatedButton.icon(
-                      onPressed: () => _callMechanic(mechanic.phone),
+                      onPressed: () => callNumber(context, mechanic.phone),
                       icon: const Icon(Icons.phone),
                       label: const Text('Call'),
                       style: ElevatedButton.styleFrom(
@@ -3078,29 +2649,6 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
     );
   }
 
-  Future<void> _callMechanic(String phoneNumber) async {
-    final cleanNumber = phoneNumber.replaceAll(RegExp(r'[^0-9+]'), '');
-    final url = Uri.parse('tel:$cleanNumber');
-
-    try {
-      if (await canLaunchUrl(url)) {
-        await launchUrl(url);
-      } else {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Cannot make phone call')),
-          );
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
-        );
-      }
-    }
-  }
-
   Future<void> _chatWithMechanic(app_models.User mechanic) async {
     try {
       final authProvider = Provider.of<AuthProvider>(context, listen: false);
@@ -3125,253 +2673,30 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
         Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (context) => ClientChatScreen(chatId: chatId),
+            builder: (context) => ChatScreen(chatId: chatId),
           ),
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error starting chat: $e')),
-        );
+        showError(context, e);
       }
     }
   }
 
   Future<void> _checkProfileRequirements() async {
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    var profile = authProvider.userProfile;
-    if (profile == null) {
-      profile = await authProvider.fetchUserProfile();
+    Map<String, dynamic>? profile;
+    try {
+      profile = authProvider.userProfile ?? await authProvider.fetchUserProfile();
+    } catch (e) {
+      debugPrint('Profile not loaded: $e');
     }
     if (profile == null) return;
 
-    final phone = profile['phone'] as String?;
-    if (phone == null || phone.trim().isEmpty) {
-      _showMandatoryPhoneDialog();
+    if ('${profile['phone'] ?? ''}'.trim().isEmpty && mounted) {
+      requirePhone(context, (phone) => authProvider.updateProfile({'phone': phone}));
     }
-  }
-
-  void _showMandatoryPhoneDialog() {
-    final phoneController = TextEditingController();
-    String? errorMessage;
-    bool isLoading = false;
-
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
-          title: const Text('Phone Number Required'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'To continue using MechaLine, a valid phone number is required for your account.',
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: phoneController,
-                keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(
-                  labelText: 'Phone Number',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.phone),
-                ),
-              ),
-              if (isLoading) ...[
-                const SizedBox(height: 12),
-                const CircularProgressIndicator(),
-              ] else if (errorMessage != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  errorMessage!,
-                  style: const TextStyle(color: Colors.red, fontSize: 12),
-                ),
-              ]
-            ],
-          ),
-          actions: [
-            ElevatedButton(
-              onPressed: isLoading ? null : () async {
-                final phoneVal = phoneController.text.trim();
-                if (phoneVal.isEmpty) {
-                  setState(() => errorMessage = 'Phone number is required');
-                  return;
-                }
-                setState(() {
-                  isLoading = true;
-                  errorMessage = null;
-                });
-                final authProvider = context.read<AuthProvider>();
-                try {
-                  await authProvider.updateProfile({'phone': phoneVal});
-                  if (context.mounted) Navigator.pop(context);
-                } catch (e) {
-                  setState(() {
-                    isLoading = false;
-                    errorMessage = e.toString();
-                  });
-                }
-              },
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-  void _showServiceRequestsSelector(BuildContext context, String clientId) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) {
-        final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-        return Container(
-          height: MediaQuery.of(context).size.height * 0.75,
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Select Service Request',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                      color: isDarkMode ? Colors.white : Colors.black,
-                    ),
-                  ),
-                  IconButton(
-                    icon: Icon(Icons.close,
-                        color: isDarkMode ? Colors.white70 : Colors.black87),
-                    onPressed: () => Navigator.pop(ctx),
-                  ),
-                ],
-              ),
-              const Divider(),
-              Expanded(
-                child: StreamBuilder<List<Map<String, dynamic>>>(
-                  stream: ServiceRequestService().watchRequests(clientId: clientId),
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState == ConnectionState.waiting) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
-                    if (!snapshot.hasData || snapshot.data!.isEmpty) {
-                      return const Center(
-                        child: Text('No service requests found'),
-                      );
-                    }
-
-                    // Sort from most recent to oldest
-                    final docs = snapshot.data!.toList();
-                    docs.sort((a, b) {
-                      final aTime = a['created_at'] as DateTime?;
-                      final bTime = b['created_at'] as DateTime?;
-                      if (aTime == null || bTime == null) return 0;
-                      return bTime.compareTo(aTime);
-                    });
-
-                    return ListView.separated(
-                      itemCount: docs.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 8),
-                      itemBuilder: (context, index) {
-                        final data = docs[index];
-                        final title = data['problem_description'] ??
-                            'Service Request';
-                        final status = data['status'] ?? 'pending';
-                        final createdAt = data['created_at'] as DateTime?;
-                        final dateStr = createdAt != null
-                            ? DateFormat('MMM dd, yyyy • hh:mm a')
-                                .format(createdAt)
-                            : '';
-
-                        return Card(
-                          elevation: 2,
-                          color: isDarkMode ? const Color(0xFF2C2C2E) : Colors.white,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: ListTile(
-                            contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 16, vertical: 8),
-                            title: Text(
-                              title,
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: isDarkMode ? Colors.white : Colors.black,
-                              ),
-                            ),
-                            subtitle: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const SizedBox(height: 4),
-                                Text(
-                                  dateStr,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: isDarkMode
-                                        ? Colors.white70
-                                        : Colors.black54,
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: status == 'pending'
-                                        ? Colors.orange[100]
-                                        : (activeJobStatuses.contains(status)
-                                            ? Colors.blue[100]
-                                            : Colors.green[100]),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    status.toUpperCase().replaceAll('_', ' '),
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold,
-                                      color: status == 'pending'
-                                          ? Colors.orange[900]
-                                          : (activeJobStatuses.contains(status)
-                                              ? Colors.blue[900]
-                                              : Colors.green[900]),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            trailing: Icon(Icons.chevron_right,
-                                color: isDarkMode
-                                    ? Colors.white70
-                                    : Colors.black54),
-                            onTap: () {
-                              Navigator.pop(ctx);
-                              setState(() {
-                                _currentIndex = 0;
-                                _hasActiveRequest = true;
-                              });
-                            },
-                          ),
-                        );
-                      },
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
   }
 
   // Dark mode map style

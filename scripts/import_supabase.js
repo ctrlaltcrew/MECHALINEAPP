@@ -45,7 +45,7 @@ function buildRows(firestore, userId) {
     const approval = str(pick(u, 'approval_status', 'approvalStatus'));
     out.profiles.push({
       id, firebase_uid: fid, user_type: type,
-      name: str(u.name), email: str(u.email), phone: str(u.phone), whatsapp: str(u.whatsapp),
+      name: str(u.name), phone: str(u.phone), whatsapp: str(u.whatsapp),
       city: str(u.city), gender: str(u.gender), address: str(u.address), bio: str(pick(u, 'bio', 'about')),
       profile_image: str(u.profile_image),
       shop_name: str(u.shop_name),
@@ -61,14 +61,14 @@ function buildRows(firestore, userId) {
       approval_status: type === 'mechanic' ? (['approved', 'rejected', 'pending'].includes(approval) ? approval : 'pending') : 'approved',
       vehicle_type: str(u.vehicle_type), vehicle_make: str(u.vehicle_make),
       vehicle_model: str(u.vehicle_model), vehicle_year: str(u.vehicle_year),
-      total_spent: num(u.total_spent) ?? 0, total_earnings: num(u.total_earnings) ?? 0,
       notifications_enabled: bool(u.notifications_enabled, true),
       created_at: ts(pick(u, 'created_at', 'createdAt')) ?? new Date().toISOString(),
       updated_at: ts(pick(u, 'updated_at', 'updatedAt')) ?? new Date().toISOString(),
     });
-    if (u.cnic || u.license_number || u.dob) {
-      out.profile_private.push({ id, cnic: str(u.cnic), license_number: str(u.license_number), dob: str(u.dob) });
-    }
+    out.profile_private.push({
+      id, cnic: str(u.cnic), license_number: str(u.license_number), dob: str(u.dob), email: str(u.email),
+      total_spent: num(u.total_spent) ?? 0, total_earnings: num(u.total_earnings) ?? 0,
+    });
   }
   const hasProfile = new Set(out.profiles.map((p) => p.id));
   const profileOf = (fid) => { const id = fid && userId(fid); return id && hasProfile.has(id) ? id : null; };
@@ -209,12 +209,16 @@ async function importUsers(sb, authUsers) {
 async function insertAll(sb, out) {
   for (const [table, rows] of Object.entries(out)) {
     for (let i = 0; i < rows.length; i += 500) {
-      const { error } = await sb.from(table).insert(rows.slice(i, i + 500));
+      // upsert: a database trigger already made each profile's private row
+      const { error } = await sb.from(table).upsert(rows.slice(i, i + 500));
       if (error) throw new Error(`insert ${table}: ${error.message}`);
     }
   }
-  // shortcut: the message trigger sets chats.updated_at to the import time, so imported chats
-  // sort by import time in chat lists; fine while there are only a handful of chats.
+  // The message trigger set chats.updated_at to the import time; put the real time back.
+  for (const c of out.chats) {
+    const { error } = await sb.from('chats').update({ updated_at: c.updated_at }).eq('id', c.id);
+    if (error) throw new Error(`chat time: ${error.message}`);
+  }
 }
 
 async function countRows(sb, tables) {

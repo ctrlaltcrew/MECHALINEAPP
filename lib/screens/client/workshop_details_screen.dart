@@ -1,15 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart' show LatLng;
 import 'package:mechaline/models/user.dart' as app_models;
 import 'package:mechaline/providers/auth_provider.dart';
-import 'package:mechaline/screens/client/client_chat_screen.dart';
+import 'package:mechaline/screens/common/chat_screen.dart';
 import 'package:mechaline/screens/client/client_request_service_screen.dart';
 import 'package:mechaline/services/chat_service.dart';
 import 'package:mechaline/services/review_service.dart';
 import 'package:mechaline/services/db.dart';
 import 'package:mechaline/models/review.dart';
 import 'package:mechaline/utils/constants.dart';
+import 'package:mechaline/utils/ui_helpers.dart';
+import 'package:mechaline/services/location_service.dart';
 
 class WorkshopDetailsScreen extends StatefulWidget {
   final app_models.User? workshop;
@@ -57,6 +59,26 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
                 for (final e in (r?['price_list'] as List?) ?? const [])
                   Map<String, dynamic>.from(e as Map)
               ]);
+
+  LatLng? get _shopPosition {
+    final loc = widget.workshop?.location;
+    final lat = double.tryParse('${loc?['lat'] ?? loc?['latitude']}');
+    final lng = double.tryParse('${loc?['lng'] ?? loc?['longitude']}');
+    return lat == null || lng == null ? null : LatLng(lat, lng);
+  }
+
+  /// Metres from the client to the shop, null when either place is unknown.
+  late final Future<double?> _distance = () async {
+    final shop = _shopPosition;
+    if (shop == null) return null;
+    try {
+      final me = await LocationService().getCurrentLocation(orSaved: true);
+      return LocationService()
+          .calculateDistance(LatLng(me.latitude!, me.longitude!), shop);
+    } catch (_) {
+      return null;
+    }
+  }();
 
   static String _ago(DateTime t) {
     final d = DateTime.now().difference(t);
@@ -108,67 +130,34 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
         Navigator.of(context).pop();
         Navigator.of(context).push(
           MaterialPageRoute(
-            builder: (_) => ClientChatScreen(chatId: chatId),
+            builder: (_) => ChatScreen(chatId: chatId),
           ),
         );
       }
     } catch (e) {
       if (mounted) {
         Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
-        );
+        showError(context, e);
       }
     }
   }
 
-  Future<void> _handleCall() async {
-    final phone = widget.workshop?.phone;
-    if (phone != null && phone.isNotEmpty) {
-      final url = Uri.parse('tel:$phone');
-      if (await canLaunchUrl(url)) {
-        await launchUrl(url);
-      }
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Phone number not available')),
-      );
-    }
-  }
+  void _handleCall() => callNumber(context, widget.workshop?.phone);
 
-  Future<void> _handleDirections() async {
-    final loc = widget.workshop?.location;
-    final latRaw = loc?['lat'] ?? loc?['latitude'];
-    final lngRaw = loc?['lng'] ?? loc?['longitude'];
-    final lat = latRaw != null ? double.tryParse(latRaw.toString()) : null;
-    final lng = lngRaw != null ? double.tryParse(lngRaw.toString()) : null;
-
-    if (lat != null && lng != null) {
-      final url = Uri.parse(
-        'https://www.google.com/maps/dir/?api=1&destination=$lat,$lng',
-      );
-      if (await canLaunchUrl(url)) {
-        await launchUrl(url, mode: LaunchMode.externalApplication);
-        return;
-      }
+  void _handleDirections() {
+    final shop = _shopPosition;
+    final address = widget.workshop?.address ?? '';
+    if (shop == null && address.isEmpty) {
+      showMessage(context, 'Workshop location is not available', error: true);
+      return;
     }
-
-    final addr = widget.workshop?.address;
-    if (addr != null && addr.isNotEmpty) {
-      final query = Uri.encodeComponent(addr);
-      final url =
-          Uri.parse('https://www.google.com/maps/search/?api=1&query=$query');
-      if (await canLaunchUrl(url)) {
-        await launchUrl(url, mode: LaunchMode.externalApplication);
-        return;
-      }
-    }
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Workshop location is not available')),
-      );
-    }
+    openUri(
+        context,
+        shop != null
+            ? Uri.https('www.google.com', '/maps/dir/',
+                {'api': '1', 'destination': '${shop.latitude},${shop.longitude}'})
+            : Uri.https('www.google.com', '/maps/search/', {'api': '1', 'query': address}),
+        failed: 'Could not open the map');
   }
 
   void _navigateToBooking() {
@@ -182,6 +171,11 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
     );
   }
 
+  /// Near-black on light screens; red in dark mode, where black would vanish.
+  Color get _buttonColor => Theme.of(context).brightness == Brightness.dark
+      ? AppColors.primary
+      : AppColors.textPrimary;
+
   @override
   Widget build(BuildContext context) {
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
@@ -190,10 +184,10 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
         ? widget.workshop!.shopName!
         : (widget.workshop?.name.isNotEmpty == true
             ? widget.workshop!.name
-            : 'Auto Spot');
+            : 'Workshop');
     final shopAddress = widget.workshop?.address?.isNotEmpty == true
         ? widget.workshop!.address!
-        : 'Johar Town, Lahore';
+        : 'No address given';
     final coverImage = widget.workshop?.profileImage;
 
     return Scaffold(
@@ -201,12 +195,6 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
       appBar: AppBar(
         title: const Text('Workshop Details'),
         centerTitle: true,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.more_vert),
-            onPressed: () {},
-          ),
-        ],
       ),
       body: Stack(
         children: [
@@ -228,8 +216,8 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
                           height: 180,
                           width: double.infinity,
                           child: coverImage != null && coverImage.isNotEmpty
-                              ? Image.network(
-                                  coverImage,
+                              ? Image(
+                                  image: photo(coverImage),
                                   fit: BoxFit.cover,
                                   errorBuilder: (_, __, ___) => _buildDefaultBanner(),
                                 )
@@ -238,12 +226,7 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
                       ),
                       const SizedBox(height: 16),
 
-                      // Title row with Chat Now & Phone icon
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: Column(
+                      Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
@@ -281,70 +264,31 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
                                 ),
                               ],
                             ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          ElevatedButton.icon(
+                            onPressed: _handleChatNow,
+                            icon: const Icon(Icons.chat_bubble_outline, size: 16),
+                            label: const Text('Chat Now'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: _buttonColor,
+                              foregroundColor: Colors.white,
+                              minimumSize: const Size(0, 48),
+                            ),
                           ),
                           const SizedBox(width: 8),
-
-                          // Chat Now Dark Pill Button
-                          InkWell(
-                            onTap: _handleChatNow,
-                            borderRadius: BorderRadius.circular(20),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 12, vertical: 8),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF1E1E1E),
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: const [
-                                  Icon(Icons.chat_bubble_outline,
-                                      color: Colors.white, size: 14),
-                                  SizedBox(width: 6),
-                                  Text(
-                                    'Chat Now',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
+                          IconButton.outlined(
+                            tooltip: 'Directions',
+                            onPressed: _handleDirections,
+                            icon: const Icon(Icons.navigation_rounded,
+                                color: AppColors.primary),
                           ),
-                          const SizedBox(width: 6),
-
-                          // Directions Navigation Circle Button
-                          InkWell(
-                            onTap: _handleDirections,
-                            borderRadius: BorderRadius.circular(20),
-                            child: Container(
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: AppColors.primary.withValues(alpha: 0.1),
-                                border: Border.all(color: AppColors.primary),
-                              ),
-                              child: const Icon(Icons.navigation_rounded,
-                                  size: 18, color: AppColors.primary),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-
-                          // Phone Call Circle Button
-                          InkWell(
-                            onTap: _handleCall,
-                            borderRadius: BorderRadius.circular(20),
-                            child: Container(
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                border: Border.all(color: Colors.grey[400]!),
-                              ),
-                              child: const Icon(Icons.phone_outlined,
-                                  size: 18, color: Colors.black87),
-                            ),
+                          const SizedBox(width: 8),
+                          IconButton.outlined(
+                            tooltip: 'Call',
+                            onPressed: _handleCall,
+                            icon: const Icon(Icons.phone_outlined),
                           ),
                         ],
                       ),
@@ -356,9 +300,7 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
                           const Icon(Icons.star, color: Colors.amber, size: 16),
                           const SizedBox(width: 4),
                           Text(
-                            widget.workshop?.rating != null && widget.workshop!.rating! > 0
-                                ? widget.workshop!.rating!.toStringAsFixed(1)
-                                : '4.7',
+                            ratingLabel(widget.workshop?.rating),
                             style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.bold,
@@ -366,22 +308,19 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
                             ),
                           ),
                           const SizedBox(width: 8),
-                          Text(
-                            '|  1 km away',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: isDarkMode ? Colors.white70 : Colors.grey[700],
+                          FutureBuilder<double?>(
+                            future: _distance,
+                            builder: (_, snap) => Text(
+                              snap.data == null
+                                  ? ''
+                                  : '|  ${distanceLabel(snap.data!)} away',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: isDarkMode ? Colors.white70 : Colors.grey[700],
+                              ),
                             ),
                           ),
                         ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'open  9:00 AM - 8:00PM (Mon-Fri)',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: isDarkMode ? Colors.white60 : Colors.grey[600],
-                        ),
                       ),
                     ],
                   ),
@@ -390,8 +329,9 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
                 // 4 Sub-Tabs Bar: [About] [Services] [Gallery] [Reviews]
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
                     children: [
                       _buildPillTab('About', 0, isDarkMode),
                       _buildPillTab('Services', 1, isDarkMode),
@@ -420,7 +360,7 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
               height: 54,
               width: double.infinity,
               decoration: BoxDecoration(
-                color: const Color(0xFF1E1E1E),
+                color: _buttonColor,
                 borderRadius: BorderRadius.circular(28),
                 boxShadow: [
                   BoxShadow(
@@ -482,12 +422,12 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
       borderRadius: BorderRadius.circular(20),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         decoration: BoxDecoration(
           color: isSelected
-              ? const Color(0xFF1E1E1E)
+              ? _buttonColor
               : (isDarkMode ? Colors.white12 : const Color(0xFFEFEFEF)),
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(24),
         ),
         child: Text(
           label,
@@ -532,6 +472,17 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
           ),
         ),
         const SizedBox(height: 8),
+        if (widget.workshop?.bio?.trim().isNotEmpty == true) ...[
+          Text(
+            widget.workshop!.bio!,
+            style: TextStyle(
+              fontSize: 14,
+              height: 1.5,
+              color: isDarkMode ? Colors.white : Colors.black87,
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         Text(
           '$shopName is a trusted car service platform that connects vehicle owners with skilled mechanics and reliable automotive services in one place. Whether it\'s routine maintenance, emergency roadside assistance, oil changes, battery replacement, tyre services, or vehicle inspections, $shopName makes it easy to find and book the right service.',
           style: TextStyle(
@@ -602,7 +553,7 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
                                     ? Colors.white
                                     : const Color(0xFF444444))),
                       ),
-                      Text('from Rs ${(p['price'] as num).round()}',
+                      Text('from ${rs(p['price'] as num)}',
                           style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w600,
@@ -660,7 +611,7 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
               height: 24,
               child: Checkbox(
                 value: isSelected,
-                activeColor: const Color(0xFF1E1E1E),
+                activeColor: _buttonColor,
                 checkColor: Colors.white,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(4),
@@ -782,7 +733,7 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
                     children: [
                       CircleAvatar(
                         radius: 18,
-                        backgroundColor: const Color(0xFF1E1E1E),
+                        backgroundColor: _buttonColor,
                         child: Text(
                           name[0].toUpperCase(),
                           style: const TextStyle(

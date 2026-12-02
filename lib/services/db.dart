@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Supabase project. The publishable key is meant to ship inside the app;
@@ -34,14 +35,54 @@ Map<String, dynamic> row(Map<String, dynamic> r) {
   return out;
 }
 
-List<Map<String, dynamic>> rows(List<dynamic> list) =>
-    list.map((e) => row(Map<String, dynamic>.from(e as Map))).toList();
+/// Rows once each: a live query can deliver a new row twice, from its first
+/// load and from the live update.
+List<Map<String, dynamic>> rows(List<dynamic> list) => {
+      for (final (i, e) in list.indexed)
+        (e as Map)['id'] ?? i: row(Map<String, dynamic>.from(e))
+    }.values.toList();
 
 /// Values ready to send: DateTime → ISO string.
 Map<String, dynamic> toDb(Map<String, dynamic> m) => m.map((k, v) =>
     MapEntry(k, v is DateTime ? v.toUtc().toIso8601String() : v));
 
 String nowIso() => DateTime.now().toUtc().toIso8601String();
+
+/// A live query that survives bad connections. supabase_flutter reconnects live
+/// updates by itself, so those errors are dropped; if the first load fails the
+/// listener sees the error once and the query is opened again every 5 s.
+/// Unlike an asyncMap stream, the result can be listened to more than once, so
+/// it is safe to keep in a State.
+Stream<T> live<T>(Stream<T> Function() open) => Stream<T>.multi((c) {
+      StreamSubscription<T>? sub;
+      Timer? retry;
+      var hasData = false, failed = false, cancelled = false;
+      late void Function() start;
+      start = () {
+        failed = false;
+        sub = open().listen((v) {
+          hasData = true;
+          c.add(v);
+        }, onError: (Object e, StackTrace s) {
+          if (e is RealtimeSubscribeException) return;
+          failed = true;
+          if (!hasData) c.addError(e, s);
+        }, onDone: () {
+          if (cancelled) return;
+          if (failed) {
+            retry = Timer(const Duration(seconds: 5), start);
+          } else {
+            c.close();
+          }
+        });
+      };
+      start();
+      c.onCancel = () {
+        cancelled = true;
+        retry?.cancel();
+        return sub?.cancel();
+      };
+    });
 
 // ---------------------------------------------------------------- storage
 

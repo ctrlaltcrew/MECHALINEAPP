@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:mechaline/utils/ui_helpers.dart' show rs;
 
 /// ----------------------------
 /// App Colors - MechaLine / Machaline Figma palette
@@ -213,15 +214,5 @@ class CargoPricing {
   }
 
   /// Format cargo price with currency
-  static String formatPrice(double price) {
-    return 'PKR ${price.toStringAsFixed(0)}';
-  }
-
-  /// Get price breakdown string
-  static String getPriceBreakdown(double distanceKm) {
-    final price = calculateCargoPrice(distanceKm);
-    return 'Base: PKR ${AppConstants.cargoBaseFare.toStringAsFixed(0)} + '
-        '${distanceKm.toStringAsFixed(1)} km × PKR ${AppConstants.cargoPerKmRate.toStringAsFixed(0)}/km = '
-        '${formatPrice(price)}';
-  }
+  static String formatPrice(double price) => rs(price);
 }
