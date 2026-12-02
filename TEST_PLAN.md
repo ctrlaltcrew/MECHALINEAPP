@@ -25,8 +25,8 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | Section | Total | Pass | Fail | Blocked | Skip |
 |---|---|---|---|---|---|
 | 1 Install & launch | 6 | 5 | 0 | 0 | 1 |
-| 2 Sign-up & sign-in | 22 | 15 | 0 | 7 | 0 |
-| 3 Password reset | 8 | 6 | 0 | 2 | 0 |
+| 2 Sign-up & sign-in | 22 | 18 | 0 | 4 | 0 |
+| 3 Password reset | 8 | 7 | 0 | 1 | 0 |
 | 4 Mechanic onboarding & approval | 14 | 11 | 3 | 0 | 0 |
 | 5 Profiles & settings | 22 | 22 | 0 | 0 | 0 |
 | 6 Location & matching | 12 | 12 | 0 | 0 | 0 |
@@ -45,7 +45,7 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | 19 UI & visual quality | 20 | 16 | 4 | 0 | 0 |
 | 20 Input validation & edge cases | 14 | 12 | 0 | 2 | 0 |
 | 21 Performance | 7 | 5 | 1 | 1 | 0 |
-| **Total** | **308** | 279 | 8 | 16 | 5 |
+| **Total** | **308** | 283 | 8 | 12 | 5 |
 
 First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The 8 cases still marked FAIL wait for a re-test, some of them needing a new mechanic sign-up; their bugs say what is missing.
 
@@ -65,19 +65,19 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | ID | Test | Steps | Expected | Where | Result | Notes |
 |---|---|---|---|---|---|---|
 | 2.01 | Onboarding screens | Swipe through onboarding | Pages, buttons and text are right; Sign In and Sign Up work | EMU | PASS | One welcome screen, not several pages; Sign In and Sign Up open the right screens. Typos: BUG-02, BUG-74 |
-| 2.02 | Client email sign-up | Register as client with all fields | Account created; lands on client dashboard | EMU | BLOCKED | Needs owner to type a password or pick an account |
+| 2.02 | Client email sign-up | Register as client with all fields | Account created; lands on client dashboard | EMU | PASS | Owner signed up as a client: login and profile saved (client, name, phone, private row), then logged out |
 | 2.03 | Mechanic email sign-up | Register as mechanic (shop, experience, skills, CNIC photos) | Account created; mechanic is `pending` | EMU | PASS | Owner signed up: profile pending, shop name, location, 3 skills, CNIC number and both photos saved; no jobs shown, not on Explore. Phone not registered for push (BUG-85) |
 | 2.04 | Sign-up: empty fields | Submit an empty form | Each required field shows an error; nothing is sent | EMU | PASS | Each field shows its own error: name, email, phone, password |
 | 2.05 | Sign-up: bad email | Enter `abc@` | Email error | EMU | PASS | 'Please enter a valid email' |
 | 2.06 | Sign-up: short password | Enter a 3-character password | Password error | EMU | PASS | 'Password must be at least 6 characters' |
 | 2.07 | Sign-up: passwords differ | Confirm password doesn't match | Mismatch error | EMU | PASS | 'Passwords do not match' |
-| 2.08 | Sign-up: email already used | Register with C1's email | "An account with this email already exists" | EMU | BLOCKED | Needs owner to type a password or pick an account |
+| 2.08 | Sign-up: email already used | Register with C1's email | "An account with this email already exists" | EMU | PASS | Owner: "An account with this email already exists."; the form keeps what was typed |
 | 2.09 | Sign-up: terms not ticked | Leave terms unticked | "Please agree to the Terms and Conditions" | EMU | PASS | Message shown for client and mechanic; the terms text itself can't be opened (BUG-72) |
 | 2.10 | Mechanic sign-up: no skills | Select no skills | "Please select at least one skill" | EMU | PASS | Message shown |
 | 2.11 | Mechanic sign-up: no CNIC photos | Skip the CNIC photos | Front and back photo errors | EMU | PASS | Front and back messages both shown, one at a time; previews appear after picking. Photos are never uploaded (BUG-68) |
 | 2.12 | Email login | Log in as C1 | Client dashboard | EMU | PASS | Owner signed both accounts in with email and password on the emulators (2026-12-01) |
 | 2.13 | Wrong password | Wrong password for C1 | Error mentions "Forgot password"; no crash | EMU | PASS | Owner: "Incorrect email or password. If you haven't signed in since the app update, tap Forgot password…"; stays on Sign in, then signs in with the right one |
-| 2.14 | Unknown email | Log in with an unused email | Clear error message | EMU | BLOCKED | Needs owner to type a password or pick an account |
+| 2.14 | Unknown email | Log in with an unused email | Clear error message | EMU | PASS | Owner: same message as a wrong password, so it doesn't reveal which emails have accounts |
 | 2.15 | Google sign-in, new user | Google account with no profile | Role picker, phone and optional CNIC; then the dashboard | EMU | BLOCKED | User signs in; Needs owner to type a password or pick an account |
 | 2.16 | Google sign-in, existing user | Google account that has a profile | Straight to dashboard | EMU | BLOCKED | Needs owner to type a password or pick an account |
 | 2.17 | Google account chooser | Log out, then tap Google again | Account chooser shows instead of auto-picking | EMU | BLOCKED | Needs owner to type a password or pick an account |
@@ -93,7 +93,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 3.01 | Request reset from login | Login → Forgot password → email | "Send Reset Link" succeeds with a message | EMU | PASS | Failed on the first run. Re-test: the owner got the code and the dialog asked for it (BUG-70) |
 | 3.02 | Email arrives | Check the inbox | Email from `noreply@mechaline.pk`, with logo and button, not in spam | DEV | PASS | Owner: email arrived and looks right |
 | 3.03 | Link opens the app | Tap the button on the phone | App opens with a "Set a new password" dialog | DEV | PASS | The email now has a code instead of a button (BUG-04). Owner typed it in the app, set a new password and landed on the dashboard |
-| 3.04 | Set new password | Enter a new password | Success; login with the new password works and the old one fails | DEV | BLOCKED | New password saved and used to sign in by the owner; the old one being refused is not confirmed |
+| 3.04 | Set new password | Enter a new password | Success; login with the new password works and the old one fails | DEV | PASS | Owner: new password works, the old one is refused |
 | 3.05 | Link used twice | Tap the same link again | Clear error, not a broken screen | DEV | BLOCKED | Needs owner to type a password or pick an account |
 | 3.06 | Reset from profile | Profile → Passwords & Security → Reset | "Password reset email sent to …" | EMU | PASS | 'Password reset email sent to <client email>'; recovery_sent_at updated |
 | 3.07 | Reset for unknown email | Enter an email with no account | No crash; doesn't reveal whether the account exists | EMU | PASS | No crash and nothing revealed, but only because no message is ever shown (BUG-70) |
