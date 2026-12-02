@@ -31,6 +31,22 @@ class _AdminApprovalsScreenState extends State<AdminApprovalsScreen> {
   }
 
   Future<void> _decide(Map<String, dynamic> m, String status) async {
+    // The mechanic is told at once and leaves this list, so ask first.
+    final action = status == 'approved' ? 'Approve' : 'Reject';
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('$action ${m['name'] ?? 'this mechanic'}?'),
+        content: const Text('They get a notification. You can\'t undo this in the app.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true), child: Text(action)),
+        ],
+      ),
+    );
+    if (sure != true) return;
     try {
       await db.rpc('set_mechanic_approval',
           params: {'p_mechanic_id': m['id'], 'p_status': status});
@@ -94,8 +110,8 @@ class _AdminApprovalsScreenState extends State<AdminApprovalsScreen> {
                 final priv = m['private'] is Map ? m['private'] as Map : const {};
                 final lines = [
                   m['shop_name'], m['address'], m['city'], priv['email'], m['phone'],
-                  if (priv['cnic'] != null) 'CNIC: ${priv['cnic']}',
-                  if (priv['license_number'] != null) 'License: ${priv['license_number']}',
+                  if ((priv['cnic'] ?? '') != '') 'CNIC: ${priv['cnic']}',
+                  if ((priv['license_number'] ?? '') != '') 'License: ${priv['license_number']}',
                 ].where((v) => v != null && '$v'.isNotEmpty).join('\n');
                 return Card(
                   key: ValueKey(m['id']),

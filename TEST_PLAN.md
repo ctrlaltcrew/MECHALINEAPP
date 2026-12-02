@@ -27,7 +27,7 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | 1 Install & launch | 6 | 5 | 0 | 0 | 1 |
 | 2 Sign-up & sign-in | 22 | 14 | 0 | 8 | 0 |
 | 3 Password reset | 8 | 6 | 0 | 2 | 0 |
-| 4 Mechanic onboarding & approval | 14 | 5 | 4 | 5 | 0 |
+| 4 Mechanic onboarding & approval | 14 | 10 | 4 | 0 | 0 |
 | 5 Profiles & settings | 22 | 22 | 0 | 0 | 0 |
 | 6 Location & matching | 12 | 12 | 0 | 0 | 0 |
 | 7 Explore & workshop page | 16 | 16 | 0 | 0 | 0 |
@@ -38,14 +38,14 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | 12 Completion, payment & review | 13 | 13 | 0 | 0 | 0 |
 | 13 Cancellation | 9 | 9 | 0 | 0 | 0 |
 | 14 Chat | 20 | 18 | 0 | 2 | 0 |
-| 15 Push notifications | 22 | 21 | 0 | 1 | 0 |
+| 15 Push notifications | 22 | 22 | 0 | 0 | 0 |
 | 16 History, earnings & bookings | 11 | 9 | 0 | 1 | 1 |
 | 17 Security & data rules | 18 | 18 | 0 | 0 | 0 |
 | 18 Network, lifecycle & permissions | 16 | 13 | 0 | 1 | 2 |
 | 19 UI & visual quality | 20 | 16 | 4 | 0 | 0 |
 | 20 Input validation & edge cases | 14 | 12 | 0 | 2 | 0 |
 | 21 Performance | 7 | 5 | 1 | 1 | 0 |
-| **Total** | **308** | 270 | 9 | 24 | 5 |
+| **Total** | **308** | 276 | 9 | 18 | 5 |
 
 First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The 9 cases still marked FAIL wait for a re-test, some of them needing a new mechanic sign-up; their bugs say what is missing.
 
@@ -109,12 +109,12 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 4.05 | Pending mechanic not on Explore | Client opens Explore near M2's shop | M2 not listed | EMU | PASS | SQL: pending mechanic not returned by nearby_mechanics |
 | 4.06 | Pending can't accept | M2 calls `accept_request` through the API | Refused: "only approved mechanics" | SQL | PASS | Refused: only approved mechanics can accept jobs |
 | 4.07 | Mechanic can't self-approve | M2 updates its own `approval_status` | Refused by the database | SQL | PASS | Refused: can only be changed by an admin |
-| 4.08 | Admin login | AD1 logs in | Opens "Pending mechanics" | EMU | BLOCKED | Needs the owner to create and sign in an admin account |
-| 4.09 | Admin list | Admin views pending mechanics | M2 listed with shop, city, email, phone, CNIC, license | EMU | BLOCKED | SQL part passes: an admin can list pending mechanics with their CNIC number. Screen needs the admin sign-in. No CNIC photos exist (BUG-68) |
-| 4.10 | Admin approves | Approve M2 | Snackbar; M2 leaves the list | EMU | BLOCKED | SQL part passes (approval works, rolled back). Screen needs the admin sign-in |
-| 4.11 | Approval push | After 4.10 | M2 gets "🎉 Account Approved" | EMU | BLOCKED | Push works now; needs an admin account |
+| 4.08 | Admin login | AD1 logs in | Opens "Pending mechanics" | EMU | PASS | Owner signed in as admin; opens the list |
+| 4.09 | Admin list | Admin views pending mechanics | M2 listed with shop, city, email, phone, CNIC, license | EMU | PASS | Shop, email, phone, CNIC number and both photos shown. Empty "License:" line removed |
+| 4.10 | Admin approves | Approve M2 | Snackbar; M2 leaves the list | EMU | PASS | Leaves the list, snackbar shown; a confirmation now comes first (BUG-87) |
+| 4.11 | Approval push | After 4.10 | M2 gets "🎉 Account Approved" | EMU | PASS | Arrived in about 2 s in the background; tap opens the dashboard |
 | 4.12 | Approved mechanic gets jobs | M2 opens the dashboard | Sees nearby open jobs; listed on Explore | EMU | FAIL | BUG-38: is_available=false after sign-up, so 0 jobs; correct once set available (SQL) |
-| 4.13 | Admin rejects | Reject a pending mechanic | "Account Not Approved" push; still no jobs | EMU | BLOCKED | SQL part passes: a rejected mechanic gets 0 jobs. Push works now; needs an admin account |
+| 4.13 | Admin rejects | Reject a pending mechanic | "Account Not Approved" push; still no jobs | EMU | PASS | Alert arrived; the dashboard said "No available jobs" (BUG-86), fixed |
 | 4.14 | Non-admin can't use admin RPC | Client calls `set_mechanic_approval` | Refused: "admins only" | SQL | PASS | Refused: admins only |
 
 ## 5. Profiles & settings
@@ -329,7 +329,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 15.17 | Tap push when app killed | Kill the app, tap a push | App opens, goes past splash to the right screen | EMU | PASS | Failed first: Back led to the splash for good (BUG-80). Passed after the fix |
 | 15.18 | Notifications off | User turned notifications off | No visible pushes; silent job_taken still works | EMU | PASS | Message and new job: sent 0; the silent job_taken after a cancel: sent 1 |
 | 15.19 | Logout stops pushes | Log out of M1, create a job | Phone gets nothing; token row gone | EMU | PASS | Owner logged out: token row gone, a message and a new job both sent 0. Older notifications stayed in the tray (BUG-83) |
-| 15.20 | Account switch on one phone | Log out of C1, log in as M1 on the same phone | Pushes go to M1, not C1 | EMU | BLOCKED | Needs the owner to sign out and in on a phone |
+| 15.20 | Account switch on one phone | Log out of C1, log in as M1 on the same phone | Pushes go to M1, not C1 | EMU | PASS | Phone used by a mechanic, then by the admin: only the admin is registered on it |
 | 15.21 | No duplicate notifications | Any event with the app open | Exactly one notification | EMU | PASS | One notification per event with the app open |
 | 15.22 | Function errors | Edge Function logs after the run | No 403, 500 or FCM errors | DASH | PASS | From the database log of function calls, not the dashboard: 27 of 27 returned 200 after the key was set |
 
@@ -524,7 +524,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | BUG-65 | 12.13 | Minor | 'Request Another Service' in the Service Completed dialog goes to Home instead of opening a new request form (2 of 2 tries); the screen behind it has already closed | Opens the request form | Fixed, re-tested 2 Dec 2026 |
 | BUG-66 | 20.12 | Blocker | A mechanic can fake work and ratings through the API: create a request as their own client, accept it, complete it for any amount and give themselves 5 stars (checked in a rolled-back transaction: earnings +5000, rating 4.0 to 4.5). Nothing checks client_id <> mechanic_id, and any mechanic account can create requests | Refuse requests by non-clients and jobs where client and mechanic are the same person | Fixed on the server, checked with security_check.sql |
 | BUG-67 | 18.15 | Major | Opening Chats deletes every chat idle for over a day unless its latest job is open, for both people. After a finished job the client and mechanic lose the whole conversation, photos included, the next day. The import also stamps old chats with the import time (July chat shows 'Nov 23'), so imported finished chats would go the day after cutover | Keep chats, or keep them for months; don't let one side's app delete them for both | Fixed on the server |
-| BUG-68 | 2.03 | Major | Mechanic sign-up demands CNIC front and back photos, then throws them away: register_screen.dart never uploads or saves them, so the admin has nothing to check the CNIC number against | Photos uploaded to a private bucket and shown to the admin | Fixed (server and app); photos saved at a real sign-up on 2 Dec 2026; the admin view is not checked yet |
+| BUG-68 | 2.03 | Major | Mechanic sign-up demands CNIC front and back photos, then throws them away: register_screen.dart never uploads or saves them, so the admin has nothing to check the CNIC number against | Photos uploaded to a private bucket and shown to the admin | Fixed, re-tested 2 Dec 2026 |
 | BUG-69 | 4.01 | Minor | The KYC screens can't be reached: nothing opens kyc_onboarding_screen.dart, and it has no Shop Location step. A mechanic who signs up with Google never enters shop, skills, CNIC photos or location | Send Google mechanics through KYC, or delete the screen and collect the fields at sign-up | Fixed in code, not re-tested |
 | BUG-70 | 3.01 | Major | Forgot password on the Sign in screen shows no message at all, success or failure. login_screen.dart:576 uses the closed dialog's context and throws 'Null check operator used on a null value' (2 of 2 logged runs) | 'Password reset email sent' or the error is shown | Fixed, re-tested 2 Dec 2026 |
 | BUG-71 | 2.02 | Minor | Sign-up saves the password as typed but sign-in trims it, so a password that starts or ends with a space can never sign in (from the code) | Same handling on both screens; don't trim passwords | Fixed in code, not re-tested |
@@ -542,3 +542,5 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | BUG-83 | 15.19 | Minor | Notifications already in the tray stay there after signing out, so the next person on the phone can read them | Cleared on sign-out | Fixed, re-tested 2 Dec 2026 |
 | BUG-84 | 3.04 | Major | After a password reset the phone isn't registered for notifications until the app is restarted: Supabase reports 'passwordRecovery', not 'signedIn' | Registered straight away | Fixed in code, not re-tested (needs another reset) |
 | BUG-85 | 2.03 | Major | A new user's phone isn't registered for notifications until the app is restarted: it registers on sign-in, before the profile exists, and the database refuses it. A new mechanic would miss the approval message | Registered once the profile is created | Fixed in code, not re-tested (needs another sign-up) |
+| BUG-86 | 4.13 | Minor | A rejected mechanic's dashboard says 'No available jobs, check back later' and the profile says 'Pending Admin Review' | Says the account was not approved and who to contact | Fixed, re-tested 2 Dec 2026 (dashboard; profile text not viewed) |
+| BUG-87 | 4.10 | Minor | One tap approves or rejects a mechanic, with no confirmation and no way back in the app | Ask first | Fixed, re-tested 2 Dec 2026 |

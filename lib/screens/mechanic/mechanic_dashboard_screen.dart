@@ -16,6 +16,7 @@ import 'package:mechaline/screens/mechanic/mechanic_service_history_screen.dart'
 import 'package:mechaline/screens/mechanic/mechanic_active_job_screen.dart';
 import 'package:mechaline/screens/common/chats_list_screen.dart';
 import 'package:mechaline/screens/mechanic/kyc_onboarding_screen.dart';
+import 'package:mechaline/screens/common/info_screens.dart';
 import 'package:mechaline/services/location_service.dart';
 import 'package:mechaline/utils/constants.dart';
 import 'package:mechaline/utils/ui_helpers.dart';
@@ -303,10 +304,10 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
 
     final profile = authProvider.userProfile;
     final approvalStatus = profile?['approval_status'] ?? 'approved';
-    final isPending = approvalStatus == 'pending';
-    final needsDetails = profile?['kyc_completed'] != true;
+    final isRejected = approvalStatus == 'rejected';
+    final needsDetails = !isRejected && profile?['kyc_completed'] != true;
 
-    if (isPending) {
+    if (approvalStatus != 'approved') {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24.0),
@@ -319,15 +320,15 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
                   color: AppColors.warning.withOpacity(0.15),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(
-                  Icons.hourglass_top_rounded,
+                child: Icon(
+                  isRejected ? Icons.block : Icons.hourglass_top_rounded,
                   size: 64,
                   color: AppColors.warning,
                 ),
               ),
               const SizedBox(height: 20),
               Text(
-                'Account Pending Approval',
+                isRejected ? 'Account Not Approved' : 'Account Pending Approval',
                 style: TextStyle(
                   fontSize: 20,
                   fontWeight: FontWeight.bold,
@@ -337,7 +338,9 @@ class _MechanicDashboardScreenState extends State<MechanicDashboardScreen> {
               ),
               const SizedBox(height: 12),
               Text(
-                needsDetails
+                isRejected
+                    ? 'An admin did not approve your mechanic account, so you can\'t receive jobs. Questions? Write to $supportEmail.'
+                    : needsDetails
                     ? 'Tell us about your workshop and add your CNIC photos, so an admin can approve you.'
                     : 'Your mechanic profile is currently pending admin verification. You will be able to view and accept customer requests within 30km once approved by an admin.',
                 style: TextStyle(

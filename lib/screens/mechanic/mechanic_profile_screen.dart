@@ -412,7 +412,9 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
             'Account Approval Status',
             subtitle: (authProvider.userProfile?['approval_status'] == 'approved')
                 ? '✅ Approved — You can accept jobs'
-                : '⏳ Pending Admin Review',
+                : (authProvider.userProfile?['approval_status'] == 'rejected')
+                    ? 'Not approved'
+                    : '⏳ Pending Admin Review',
             icon: Icons.verified_user_outlined,
             iconColor: (authProvider.userProfile?['approval_status'] == 'approved')
                 ? AppColors.success
