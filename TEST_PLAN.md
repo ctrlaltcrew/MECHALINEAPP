@@ -26,7 +26,7 @@ Every case gets a result. We run all of them first, writing down every failure, 
 |---|---|---|---|---|---|
 | 1 Install & launch | 6 | 5 | 0 | 0 | 1 |
 | 2 Sign-up & sign-in | 22 | 21 | 0 | 1 | 0 |
-| 3 Password reset | 8 | 7 | 0 | 1 | 0 |
+| 3 Password reset | 8 | 8 | 0 | 0 | 0 |
 | 4 Mechanic onboarding & approval | 14 | 14 | 0 | 0 | 0 |
 | 5 Profiles & settings | 22 | 22 | 0 | 0 | 0 |
 | 6 Location & matching | 12 | 12 | 0 | 0 | 0 |
@@ -45,7 +45,7 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | 19 UI & visual quality | 20 | 19 | 1 | 0 | 0 |
 | 20 Input validation & edge cases | 14 | 13 | 0 | 1 | 0 |
 | 21 Performance | 7 | 6 | 0 | 1 | 0 |
-| **Total** | **309** | 297 | 1 | 6 | 5 |
+| **Total** | **309** | 298 | 1 | 5 | 5 |
 
 First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The one case still marked FAIL is the Gallery and About placeholder content, which is removed before production.
 
@@ -94,7 +94,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 3.02 | Email arrives | Check the inbox | Email from `noreply@mechaline.pk`, with logo and button, not in spam | DEV | PASS | Owner: email arrived and looks right |
 | 3.03 | Link opens the app | Tap the button on the phone | App opens with a "Set a new password" dialog | DEV | PASS | The email now has a code instead of a button (BUG-04). Owner typed it in the app, set a new password and landed on the dashboard |
 | 3.04 | Set new password | Enter a new password | Success; login with the new password works and the old one fails | DEV | PASS | Owner: new password works, the old one is refused |
-| 3.05 | Link used twice | Tap the same link again | Clear error, not a broken screen | DEV | BLOCKED | Needs owner to type a password or pick an account |
+| 3.05 | Link used twice | Tap the same link again | Clear error, not a broken screen | DEV | PASS | Owner, 7 Dec: reset worked, the old code was refused with an error, and the client emulator accepted the new password |
 | 3.06 | Reset from profile | Profile → Passwords & Security → Reset | "Password reset email sent to …" | EMU | PASS | 'Password reset email sent to <client email>'; recovery_sent_at updated |
 | 3.07 | Reset for unknown email | Enter an email with no account | No crash; doesn't reveal whether the account exists | EMU | PASS | No crash and nothing revealed, but only because no message is ever shown (BUG-70) |
 | 3.08 | Imported email user | Imported Firebase email user resets and logs in | Sees their old requests and chats | DEV | PASS | Both test accounts came from the Firebase import; signed in with a newly set password. Client sees the July requests and the July chat |
