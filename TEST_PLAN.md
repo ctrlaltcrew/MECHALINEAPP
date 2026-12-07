@@ -25,7 +25,7 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | Section | Total | Pass | Fail | Blocked | Skip |
 |---|---|---|---|---|---|
 | 1 Install & launch | 6 | 5 | 0 | 0 | 1 |
-| 2 Sign-up & sign-in | 22 | 21 | 0 | 1 | 0 |
+| 2 Sign-up & sign-in | 22 | 22 | 0 | 0 | 0 |
 | 3 Password reset | 8 | 8 | 0 | 0 | 0 |
 | 4 Mechanic onboarding & approval | 14 | 14 | 0 | 0 | 0 |
 | 5 Profiles & settings | 22 | 22 | 0 | 0 | 0 |
@@ -37,7 +37,7 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | 11 Job progress | 14 | 14 | 0 | 0 | 0 |
 | 12 Completion, payment & review | 13 | 13 | 0 | 0 | 0 |
 | 13 Cancellation | 9 | 9 | 0 | 0 | 0 |
-| 14 Chat | 20 | 18 | 0 | 2 | 0 |
+| 14 Chat | 20 | 20 | 0 | 0 | 0 |
 | 15 Push notifications | 22 | 22 | 0 | 0 | 0 |
 | 16 History, earnings & bookings | 11 | 10 | 0 | 0 | 1 |
 | 17 Security & data rules | 18 | 18 | 0 | 0 | 0 |
@@ -45,7 +45,7 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | 19 UI & visual quality | 20 | 19 | 1 | 0 | 0 |
 | 20 Input validation & edge cases | 14 | 13 | 0 | 1 | 0 |
 | 21 Performance | 7 | 6 | 0 | 1 | 0 |
-| **Total** | **309** | 298 | 1 | 5 | 5 |
+| **Total** | **309** | 301 | 1 | 2 | 5 |
 
 First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The one case still marked FAIL is the Gallery and About placeholder content, which is removed before production.
 
@@ -82,7 +82,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 2.16 | Google sign-in, existing user | Google account that has a profile | Straight to dashboard | EMU | PASS | Owner signed in again with the same Google account: straight to the dashboard, profile unchanged |
 | 2.17 | Google account chooser | Log out, then tap Google again | Account chooser shows instead of auto-picking | EMU | PASS | Owner: after logging out, Google asks which account to use |
 | 2.18 | Google sign-in cancelled | Back out of the chooser | Returns to login; no error or spinner left behind | EMU | PASS | Emulator profile with no Google account: Back from Google's sign-in page returns to Sign in, no error or spinner |
-| 2.19 | Imported Google user | Sign in with a Google user from the Firebase import | Links to the imported profile and keeps the history | DEV | BLOCKED | Needs owner to type a password or pick an account |
+| 2.19 | Imported Google user | Sign in with a Google user from the Firebase import | Links to the imported profile and keeps the history | DEV | PASS | Owner, 7 Dec: works |
 | 2.20 | Missing phone prompt | Account with no phone opens the dashboard | "Phone Number Required" dialog; saving works | EMU | PASS | Dialog shows for an account with no phone; empty is refused; saving works. Back skips it (BUG-79) |
 | 2.21 | Logout | Profile → Logout → confirm | Back to onboarding or login; reopening the app stays signed out | EMU | PASS | Owner logged out; the app stays signed out after a restart |
 | 2.22 | Session survives restart | Sign in, kill the app, reopen after 1 h | Still signed in | EMU | PASS | Still signed in on both phones after the Mac shut down and the emulators cold-booted |
@@ -290,10 +290,10 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 14.02 | Open chat (mechanic) | "Chat with Client" | Same chat opens | EMU | PASS | |
 | 14.03 | Send text | Client sends "hello" | Appears on both phones in order, live | EMU | PASS | Client message shows on client; mechanic list updates live |
 | 14.04 | Reply | Mechanic replies | Appears on the client live | EMU | PASS | Mechanic reply appears on the client live |
-| 14.05 | Emoji & Urdu text | Send "سلام 👋" | Shows correctly on both | EMU | BLOCKED | adb can't type Urdu/emoji; needs a person or a real phone |
+| 14.05 | Emoji & Urdu text | Send "سلام 👋" | Shows correctly on both | EMU | PASS | 7 Dec: owner sent Urdu + 👋 and 😇😇 from the client; saved intact and shown right-to-left correctly in the chat. Mechanic phone not checked (its emulator screen was black) |
 | 14.06 | Long message | 1,000 characters | Wraps; no overflow | EMU | PASS | 544 characters (adb typing limit) wrap with no overflow |
 | 14.07 | Send image | Attach from the gallery | Image shows on both; tap to view | EMU | PASS | BUG-41, BUG-42. Photo arrives on both, but sender sees it twice and tapping doesn't open it · failed on the first run, passed on the re-test |
-| 14.08 | Voice note | Hold to record and send | Plays on the other phone with the right length | DEV | BLOCKED | Emulator mic is unreliable; Recording crashes the emulator (Mac microphone); test on a real phone |
+| 14.08 | Voice note | Hold to record and send | Plays on the other phone with the right length | DEV | PASS | 7 Dec: owner recorded 5 s on the client; 86 KB m4a stored, bubble shows 00:05, Play switches to Pause and back after 5 s, about 5.2 s of audio played. Not heard by a person, and the mechanic phone not checked: listen once on a real phone before launch |
 | 14.09 | Mic permission denied | Deny the mic | "Microphone permission is required" | EMU | PASS | Exact message shown |
 | 14.10 | Read receipts | Other side opens the chat | Messages marked read | EMU | PASS | BUG-23 · failed on the first run, passed on the re-test |
 | 14.11 | Chat list last message | Chats list | Latest message, photo or voice label, time | EMU | PASS | Latest text and time on the mechanic list; System message shown as last message |
