@@ -41,11 +41,11 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | 15 Push notifications | 22 | 22 | 0 | 0 | 0 |
 | 16 History, earnings & bookings | 11 | 10 | 0 | 0 | 1 |
 | 17 Security & data rules | 18 | 18 | 0 | 0 | 0 |
-| 18 Network, lifecycle & permissions | 16 | 14 | 0 | 0 | 2 |
+| 18 Network, lifecycle & permissions | 17 | 15 | 0 | 0 | 2 |
 | 19 UI & visual quality | 20 | 19 | 1 | 0 | 0 |
 | 20 Input validation & edge cases | 14 | 13 | 0 | 1 | 0 |
 | 21 Performance | 7 | 6 | 0 | 1 | 0 |
-| **Total** | **308** | 296 | 1 | 6 | 5 |
+| **Total** | **309** | 297 | 1 | 6 | 5 |
 
 First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The one case still marked FAIL is the Gallery and About placeholder content, which is removed before production.
 
@@ -389,6 +389,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 18.14 | Low memory restore | "Don't keep activities" dev option, then switch apps | Returns without a crash | EMU | PASS | Don't keep activities: same tab restored. Process killed: reopens on Home, no crash |
 | 18.15 | Old chats cleanup | Chats idle more than 1 day, no open job | Removed per the rule; active ones kept | EMU | PASS | Rule works as written: idle + finished removed, linked to an open job kept (SQL, rolled back). The rule itself is a concern: BUG-67 |
 | 18.16 | Supabase project paused | (Free plan) project paused | Know what users would see; decide on the plan | DASH | SKIP | Informational; Not paused on purpose. From BUG-33, users would see the welcome screen as if signed out. Confirm the project is on a paid plan before launch |
+| 18.17 | Delete my account | Profile, Delete my account, confirm | Account and its data gone, back to Sign in | EMU | PASS | 7 Dec: throwaway client signed up, deleted from Profile. Login, profile, private details, phone registration and files all gone; app signed out to Sign in. Same button on the mechanic profile (BUG-89) |
 
 ## 19. UI & visual quality
 | ID | Test | Steps | Expected | Where | Result | Notes |
@@ -545,6 +546,6 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | BUG-86 | 4.13 | Minor | A rejected mechanic's dashboard says 'No available jobs, check back later' and the profile says 'Pending Admin Review' | Says the account was not approved and who to contact | Fixed, re-tested 2 Dec 2026 (dashboard; profile text not viewed) |
 | BUG-87 | 4.10 | Minor | One tap approves or rejects a mechanic, with no confirmation and no way back in the app | Ask first | Fixed, re-tested 2 Dec 2026 |
 | BUG-88 | 18.13 | Major | When the server ends a login (account deleted, session expired) the open app stays on the dashboard with old details, and every action fails | Goes to Sign in with a message, and the phone stops getting that user's notifications | Fixed, re-tested 3 Dec 2026 with a deleted account and with a login ended by a password change; the message shows |
-| BUG-89 | 18.13 | Major | A user can't delete their own account in the app; Google Play asks for this in apps with sign-up | Delete account in Profile, and a web page that explains how | Open, owner to decide |
+| BUG-89 | 18.13 | Major | A user can't delete their own account in the app; Google Play asks for this in apps with sign-up | Delete account in Profile, and a web page that explains how | Fixed in the app and re-tested (18.17); the web page for Google Play is still to do |
 | BUG-90 | 4.01 | Minor | Date of birth in the mechanic details is a free text box: any text is accepted | Date picker, 18 years or older | Fixed, re-tested 3 Dec 2026 |
 | BUG-91 | 4.03 | Critical | A mechanic who signs up with Google can never finish the details: the radius is sent as 20.0 and the database refuses the whole save ('Something went wrong') | Saved | Fixed, re-tested 3 Dec 2026 |

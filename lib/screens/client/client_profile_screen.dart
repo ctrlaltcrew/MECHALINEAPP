@@ -13,6 +13,7 @@ import 'package:mechaline/screens/client/client_service_history_screen.dart';
 import 'package:mechaline/screens/common/info_screens.dart';
 import 'package:mechaline/services/profile_data.dart';
 import 'package:mechaline/widgets/reset_password_dialog.dart';
+import 'package:mechaline/widgets/delete_account_button.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:mechaline/services/payment_service.dart';
 import 'package:mechaline/services/service_request_service.dart';
@@ -403,7 +404,9 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                 ),
               ),
 
-              const SizedBox(height: 24),
+              const SizedBox(height: 8),
+              const DeleteAccountButton(),
+              const SizedBox(height: 16),
             ],
           ),
         ),

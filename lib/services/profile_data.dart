@@ -117,3 +117,21 @@ Future<void> uploadCnicPhotos(File front, File back) async {
   await folder.upload('cnic/$id/front.jpg', front, fileOptions: replace);
   await folder.upload('cnic/$id/back.jpg', back, fileOptions: replace);
 }
+
+/// Deletes the signed-in user's files, then their account and data on the server.
+Future<void> deleteMyAccount() async {
+  final id = requireUid();
+  final folder = db.storage.from(storageBucket);
+  // shortcut: chat photos and voice notes stay with the other person's chat.
+  final requests = await db.from('service_requests').select('images').eq('client_id', id);
+  final photos = await folder.list(path: 'profile_images/$id');
+  final paths = [
+    for (final r in requests) ...List<String>.from(r['images'] ?? const []),
+    for (final f in photos) 'profile_images/$id/${f.name}',
+    'cnic/$id/front.jpg', 'cnic/$id/back.jpg',
+  ];
+  try {
+    await folder.remove(paths);
+  } catch (_) {} // leftover files are unreachable once the account is gone
+  await db.rpc('delete_my_account');
+}

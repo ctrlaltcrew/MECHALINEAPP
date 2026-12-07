@@ -11,6 +11,7 @@ import 'package:mechaline/screens/common/chat_screen.dart';
 import 'package:mechaline/screens/common/info_screens.dart';
 import 'package:mechaline/services/profile_data.dart';
 import 'package:mechaline/widgets/reset_password_dialog.dart';
+import 'package:mechaline/widgets/delete_account_button.dart';
 import 'package:mechaline/models/user.dart' as app_models;
 import 'package:mechaline/services/location_service.dart';
 import 'package:mechaline/services/payment_service.dart';
@@ -576,7 +577,8 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
             },
           ),
 
-          const SizedBox(height: 40),
+          const DeleteAccountButton(),
+          const SizedBox(height: 32),
         ],
       ),
     );
