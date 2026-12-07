@@ -43,9 +43,9 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | 17 Security & data rules | 18 | 18 | 0 | 0 | 0 |
 | 18 Network, lifecycle & permissions | 17 | 15 | 0 | 0 | 2 |
 | 19 UI & visual quality | 20 | 19 | 1 | 0 | 0 |
-| 20 Input validation & edge cases | 14 | 13 | 0 | 1 | 0 |
+| 20 Input validation & edge cases | 14 | 14 | 0 | 0 | 0 |
 | 21 Performance | 7 | 6 | 0 | 1 | 0 |
-| **Total** | **309** | 301 | 1 | 2 | 5 |
+| **Total** | **309** | 302 | 1 | 1 | 5 |
 
 First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The one case still marked FAIL is the Gallery and About placeholder content, which is removed before production.
 
@@ -428,7 +428,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 20.08 | Upper-case email | ALI@X.COM login | Works like lower case | EMU | PASS | Owner signed in with the email in capitals; same account opened |
 | 20.09 | Rapid double taps | Accept, Complete, Send, Save | Action happens once | EMU | PASS | BUG-43, BUG-44. Text send, Submit and Accept happen once; Complete charges once but shows a raw error; photo is sent twice · failed on the first run, passed on the re-test |
 | 20.10 | Back during save | Press back while saving | No crash; no half-saved state | EMU | PASS | BUG-61: saved, then black screen · failed on the first run, passed on the re-test |
-| 20.11 | Same account on two phones | C1 on both emulators | Both work; pushes reach both | EMU | BLOCKED | Needs owner to type a password or pick an account |
+| 20.11 | Same account on two phones | C1 on both emulators | Both work; pushes reach both | EMU | PASS | 7 Dec: Sarmad Durrani signed in on both emulators, both phones registered; one test chat message from sarmad khan showed as a notification on both |
 | 20.12 | Mechanic orders a service | Mechanic tries client-only actions | Not offered or refused | EMU | PASS | BUG-66 · failed on the first run, passed on the re-test |
 | 20.13 | Timezone | Emulator timezone changed | Times still correct | EMU | PASS | Times follow the phone's time zone in chats |
 | 20.14 | Old app version data | Data created by the old Firebase app (imported) | Shows without crashes (missing fields) | DEV | PASS | Imported requests, fare and chat open with no crash |
