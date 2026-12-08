@@ -42,10 +42,10 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | 16 History, earnings & bookings | 11 | 10 | 0 | 0 | 1 |
 | 17 Security & data rules | 18 | 18 | 0 | 0 | 0 |
 | 18 Network, lifecycle & permissions | 17 | 15 | 0 | 0 | 2 |
-| 19 UI & visual quality | 20 | 19 | 1 | 0 | 0 |
+| 19 UI & visual quality | 20 | 20 | 0 | 0 | 0 |
 | 20 Input validation & edge cases | 14 | 14 | 0 | 0 | 0 |
 | 21 Performance | 7 | 6 | 0 | 1 | 0 |
-| **Total** | **309** | 302 | 1 | 1 | 5 |
+| **Total** | **309** | 303 | 0 | 1 | 5 |
 
 First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The one case still marked FAIL is the Gallery and About placeholder content, which is removed before production.
 
@@ -410,7 +410,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 19.14 | Bottom nav | Both apps' bottom bars | Right tab highlighted; tabs work | EMU | PASS | Both bars highlight the right tab and all tabs work |
 | 19.15 | Touch targets | Small icons and buttons | Easy to tap (≈48 dp) | EMU | PASS | Failed on the first run (BUG-56). Re-measured: Home, Explore, chats and chat have nothing under 45 dp. Explore View Profile (32 dp) and its back arrow (30 dp) were found and enlarged |
 | 19.16 | Branding | Logo, colours, names | Consistent MechaLine branding | EMU | PASS | BUG-18; About dialog uses a generic wrench icon, not the MechaLine logo · failed on the first run, passed on the re-test |
-| 19.17 | Placeholder content | Gallery, About, support info | List what is still placeholder for production | EMU | FAIL | Removed before production; BUG-03: welcome illustration shows fake workshops (Auto Spot 4.9, Mech Pro 4.8, '3 verified workshops within 2 km'); BUG-12 |
+| 19.17 | Placeholder content | Gallery, About, support info | List what is still placeholder for production | EMU | PASS | 8 Dec: Gallery tab with stock photos removed; About shows only the mechanic's own bio, or 'This workshop hasn't added a description yet.' (generic text and fake opening hours gone). Earlier: BUG-03: welcome illustration shows fake workshops (Auto Spot 4.9, Mech Pro 4.8, '3 verified workshops within 2 km'); BUG-12 |
 | 19.18 | Typos & copy | Read all text | No typos or wrong names ("Auto Spot" etc.) | EMU | PASS | Failed on the first run, passed on the re-test (BUG-02) |
 | 19.19 | Status bar & notch | Every screen | Content not under the status bar or notch | EMU | PASS | BUG-54, BUG-59 · failed on the first run, passed on the re-test |
 | 19.20 | Animations | Navigation and dialogs | Smooth; no jank on the main lists | EMU | PASS | Chat list scroll: 312 frames, 0 dropped (SurfaceFlinger) |

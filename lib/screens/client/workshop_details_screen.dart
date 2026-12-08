@@ -23,7 +23,7 @@ class WorkshopDetailsScreen extends StatefulWidget {
 }
 
 class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
-  int _selectedTabIndex = 0; // 0: About, 1: Services, 2: Gallery, 3: Reviews
+  int _selectedTabIndex = 0; // 0: About, 1: Services, 2: Reviews
   final Set<String> _selectedServices = {};
 
   final List<String> _regularServices = [
@@ -87,18 +87,6 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
     if (d.inHours > 0) return '${d.inHours}h ago';
     return '${d.inMinutes}m ago';
   }
-
-  final List<String> _galleryImages = [
-    'https://images.unsplash.com/photo-1617814076367-b759c7d7e738?q=80&w=600&auto=format&fit=crop',
-    'https://images.unsplash.com/photo-1486006920555-c77dce18193b?q=80&w=600&auto=format&fit=crop',
-    'https://images.unsplash.com/photo-1517524008697-84bbe3c3fd98?q=80&w=600&auto=format&fit=crop',
-    'https://images.unsplash.com/photo-1503376780353-7e6692767b70?q=80&w=600&auto=format&fit=crop',
-    'https://images.unsplash.com/photo-1558981403-c5f9899a28bc?q=80&w=600&auto=format&fit=crop',
-    'https://images.unsplash.com/photo-1580273916550-e323be2ae537?q=80&w=600&auto=format&fit=crop',
-    'https://images.unsplash.com/photo-1619642751034-765dfdf7c58e?q=80&w=600&auto=format&fit=crop',
-    'https://images.unsplash.com/photo-1530046339160-ce3e530c7d2f?q=80&w=600&auto=format&fit=crop',
-    'https://images.unsplash.com/photo-1625047509168-a7026f36de04?q=80&w=600&auto=format&fit=crop',
-  ];
 
   Future<void> _handleChatNow() async {
     if (widget.workshop == null) return;
@@ -326,7 +314,7 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
                   ),
                 ),
 
-                // 4 Sub-Tabs Bar: [About] [Services] [Gallery] [Reviews]
+                // Sub-tabs: [About] [Services] [Reviews]
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                   child: Wrap(
@@ -335,8 +323,7 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
                     children: [
                       _buildPillTab('About', 0, isDarkMode),
                       _buildPillTab('Services', 1, isDarkMode),
-                      _buildPillTab('Gallery', 2, isDarkMode),
-                      _buildPillTab('Reviews', 3, isDarkMode),
+                      _buildPillTab('Reviews', 2, isDarkMode),
                     ],
                   ),
                 ),
@@ -351,7 +338,7 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
             ),
           ),
 
-          // Floating Bottom Sticky "Book Service" Pill Button (Shown on Services, Gallery, Reviews, About)
+          // Floating Bottom Sticky "Book Service" Pill Button (shown on every tab)
           Positioned(
             bottom: 16,
             left: 20,
@@ -450,8 +437,6 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
       case 1:
         return _buildServicesContent(isDarkMode);
       case 2:
-        return _buildGalleryContent(isDarkMode);
-      case 3:
         return _buildReviewsContent(isDarkMode);
       default:
         return _buildAboutContent(isDarkMode, shopName);
@@ -472,49 +457,14 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
           ),
         ),
         const SizedBox(height: 8),
-        if (widget.workshop?.bio?.trim().isNotEmpty == true) ...[
-          Text(
-            widget.workshop!.bio!,
-            style: TextStyle(
-              fontSize: 14,
-              height: 1.5,
-              color: isDarkMode ? Colors.white : Colors.black87,
-            ),
-          ),
-          const SizedBox(height: 12),
-        ],
         Text(
-          '$shopName is a trusted car service platform that connects vehicle owners with skilled mechanics and reliable automotive services in one place. Whether it\'s routine maintenance, emergency roadside assistance, oil changes, battery replacement, tyre services, or vehicle inspections, $shopName makes it easy to find and book the right service.',
+          widget.workshop?.bio?.trim().isNotEmpty == true
+              ? widget.workshop!.bio!.trim()
+              : "This workshop hasn't added a description yet.",
           style: TextStyle(
-            fontSize: 13,
+            fontSize: 14,
             height: 1.5,
-            color: isDarkMode ? Colors.white70 : const Color(0xFF666666),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Text(
-          'Our goal is to provide a fast, transparent, and convenient experience by helping customers compare services, view ratings and reviews, track bookings, and receive quality support from verified professionals. With a focus on reliability, affordability, and customer satisfaction, $shopName helps keep your vehicle in excellent condition while saving you time and effort.',
-          style: TextStyle(
-            fontSize: 13,
-            height: 1.5,
-            color: isDarkMode ? Colors.white70 : const Color(0xFF666666),
-          ),
-        ),
-        const SizedBox(height: 24),
-        Text(
-          'Opening Hours',
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.bold,
             color: isDarkMode ? Colors.white : Colors.black87,
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          '9:00 AM - 8:00PM (Mon-Fri)',
-          style: TextStyle(
-            fontSize: 13,
-            color: isDarkMode ? Colors.white70 : const Color(0xFF666666),
           ),
         ),
       ],
@@ -644,35 +594,7 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
     );
   }
 
-  // 3. Workshop Gallery Content (Matching Mockup 1:1)
-  Widget _buildGalleryContent(bool isDarkMode) {
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
-        crossAxisSpacing: 8,
-        mainAxisSpacing: 8,
-        childAspectRatio: 1.0,
-      ),
-      itemCount: _galleryImages.length,
-      itemBuilder: (context, index) {
-        return ClipRRect(
-          borderRadius: BorderRadius.circular(10),
-          child: Image.network(
-            _galleryImages[index],
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => Container(
-              color: isDarkMode ? Colors.white12 : Colors.grey[300],
-              child: const Icon(Icons.build, color: Colors.grey),
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  // 4. Workshop Reviews Content (Matching Mockup 1:1)
+  // 3. Workshop Reviews Content (Matching Mockup 1:1)
   Widget _buildReviewsContent(bool isDarkMode) {
     return FutureBuilder<List<Review>>(
       future: _reviews,
