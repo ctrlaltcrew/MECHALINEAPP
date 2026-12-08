@@ -12,6 +12,7 @@ import 'package:mechaline/screens/common/info_screens.dart';
 import 'package:mechaline/services/profile_data.dart';
 import 'package:mechaline/widgets/reset_password_dialog.dart';
 import 'package:mechaline/widgets/delete_account_button.dart';
+import 'package:mechaline/widgets/shop_gallery.dart';
 import 'package:mechaline/models/user.dart' as app_models;
 import 'package:mechaline/services/location_service.dart';
 import 'package:mechaline/services/payment_service.dart';
@@ -383,6 +384,26 @@ class _MechanicProfileScreenState extends State<MechanicProfileScreen> {
             'Edit Profile',
             subtitle: 'Shop name, bio, experience',
             onTap: () => _showEditProfileDialog(context, isDarkMode),
+            isDarkMode: isDarkMode,
+          ),
+          _buildMenuItem(
+            context,
+            'Shop Photos',
+            subtitle: 'Show customers your workshop',
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => Scaffold(
+                      appBar: AppBar(title: const Text('Shop Photos')),
+                      body: ListView(
+                        padding: const EdgeInsets.all(16),
+                        children: [
+                          const Text('Customers see these on your workshop page. Tap × to remove one.'),
+                          const SizedBox(height: 16),
+                          ShopGallery(
+                              mechanicId: Provider.of<AuthProvider>(context, listen: false).uid!,
+                              editable: true),
+                        ],
+                      ),
+                    ))),
             isDarkMode: isDarkMode,
           ),
           _buildMenuItem(

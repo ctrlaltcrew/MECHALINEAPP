@@ -1,5 +1,5 @@
 import 'dart:io';
-import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions;
+import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions, SearchOptions;
 import 'package:mechaline/services/db.dart';
 
 /// Columns of `profiles` the app may write (the database rejects protected ones).
@@ -108,6 +108,21 @@ Future<String> uploadProfilePhoto(File file) async {
   }
   return path;
 }
+
+/// Shop photos sit next to the profile photo as profile_images/{id}/gallery_*.jpg,
+/// so the existing storage rules and account deletion already cover them.
+Future<List<String>> shopPhotos(String mechanicId) async {
+  final files = await db.storage.from(storageBucket).list(
+      path: 'profile_images/$mechanicId',
+      searchOptions: const SearchOptions(search: 'gallery_', limit: 100));
+  final names = [for (final f in files) if (f.name.startsWith('gallery_')) f.name]..sort();
+  return [for (final n in names.reversed) 'profile_images/$mechanicId/$n']; // newest first
+}
+
+Future<void> addShopPhoto(File file) => db.storage.from(storageBucket).upload(
+    'profile_images/${requireUid()}/gallery_${DateTime.now().millisecondsSinceEpoch}.jpg', file);
+
+Future<void> removeShopPhoto(String path) => db.storage.from(storageBucket).remove([path]);
 
 /// Uploads the signed-in mechanic's CNIC photos for the admin to check.
 Future<void> uploadCnicPhotos(File front, File back) async {

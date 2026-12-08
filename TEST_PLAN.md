@@ -42,10 +42,10 @@ Every case gets a result. We run all of them first, writing down every failure, 
 | 16 History, earnings & bookings | 11 | 10 | 0 | 0 | 1 |
 | 17 Security & data rules | 18 | 18 | 0 | 0 | 0 |
 | 18 Network, lifecycle & permissions | 17 | 15 | 0 | 0 | 2 |
-| 19 UI & visual quality | 20 | 20 | 0 | 0 | 0 |
+| 19 UI & visual quality | 21 | 21 | 0 | 0 | 0 |
 | 20 Input validation & edge cases | 14 | 14 | 0 | 0 | 0 |
 | 21 Performance | 7 | 6 | 0 | 1 | 0 |
-| **Total** | **309** | 303 | 0 | 1 | 5 |
+| **Total** | **310** | 304 | 0 | 1 | 5 |
 
 First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results after the fixes were re-tested on 2 Dec 2026. The one case still marked FAIL is the Gallery and About placeholder content, which is removed before production.
 
@@ -414,6 +414,7 @@ First run: 196 pass, 61 fail, 46 blocked, 5 skip. The table shows the results af
 | 19.18 | Typos & copy | Read all text | No typos or wrong names ("Auto Spot" etc.) | EMU | PASS | Failed on the first run, passed on the re-test (BUG-02) |
 | 19.19 | Status bar & notch | Every screen | Content not under the status bar or notch | EMU | PASS | BUG-54, BUG-59 · failed on the first run, passed on the re-test |
 | 19.20 | Animations | Navigation and dialogs | Smooth; no jank on the main lists | EMU | PASS | Chat list scroll: 312 frames, 0 dropped (SurfaceFlinger) |
+| 19.21 | Shop photos | Mechanic: Profile, Shop Photos, add and remove; client: workshop Gallery tab | Photos show for the mechanic and on the workshop page; removed ones go | EMU | PASS | 8 Dec: added 4, removed 4 as a mechanic; storage back to 0. Client Gallery tab shows 'No shop photos yet' when empty. First build hung on a spinner after upload (setState returned a Future), fixed |
 
 ## 20. Input validation & edge cases
 | ID | Test | Steps | Expected | Where | Result | Notes |

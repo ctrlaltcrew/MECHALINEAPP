@@ -1,3 +1,4 @@
+import 'package:mechaline/widgets/shop_gallery.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' show LatLng;
@@ -23,7 +24,7 @@ class WorkshopDetailsScreen extends StatefulWidget {
 }
 
 class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
-  int _selectedTabIndex = 0; // 0: About, 1: Services, 2: Reviews
+  int _selectedTabIndex = 0; // 0: About, 1: Services, 2: Gallery, 3: Reviews
   final Set<String> _selectedServices = {};
 
   final List<String> _regularServices = [
@@ -314,7 +315,7 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
                   ),
                 ),
 
-                // Sub-tabs: [About] [Services] [Reviews]
+                // Sub-tabs: [About] [Services] [Gallery] [Reviews]
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                   child: Wrap(
@@ -323,7 +324,8 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
                     children: [
                       _buildPillTab('About', 0, isDarkMode),
                       _buildPillTab('Services', 1, isDarkMode),
-                      _buildPillTab('Reviews', 2, isDarkMode),
+                      _buildPillTab('Gallery', 2, isDarkMode),
+                      _buildPillTab('Reviews', 3, isDarkMode),
                     ],
                   ),
                 ),
@@ -437,6 +439,10 @@ class _WorkshopDetailsScreenState extends State<WorkshopDetailsScreen> {
       case 1:
         return _buildServicesContent(isDarkMode);
       case 2:
+        return widget.workshop == null
+            ? const SizedBox.shrink()
+            : ShopGallery(mechanicId: widget.workshop!.id);
+      case 3:
         return _buildReviewsContent(isDarkMode);
       default:
         return _buildAboutContent(isDarkMode, shopName);
