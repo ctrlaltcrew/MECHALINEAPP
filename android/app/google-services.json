@@ -14,11 +14,27 @@
       },
       "oauth_client": [
         {
+          "client_id": "648317481380-maboisbujcf0qiedg2otig5ukfp08tns.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.mechaline.mcp",
+            "certificate_hash": "a480ce99e787aa7ce1e223b8ea7f9d448de376ea"
+          }
+        },
+        {
           "client_id": "648317481380-q86m7629303accq5e2fong8odlvd6tl9.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
             "package_name": "com.mechaline.mcp",
             "certificate_hash": "4b835f3a60dc896ca1dc3802c87048359c243ace"
+          }
+        },
+        {
+          "client_id": "648317481380-qnmvrneia4d09p0j8p62ucj9nk6ke5ue.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.mechaline.mcp",
+            "certificate_hash": "5c6b8b7a8cd00ab3c2274b97060f130c7f430bd2"
           }
         },
         {
