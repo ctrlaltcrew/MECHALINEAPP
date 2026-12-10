@@ -89,6 +89,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
         style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w600),
       );
 
+  bool _locating = false; // the shop location lookup can take ~10 s
+
   Future<void> _register() async {
     // Scroll to the first field that needs fixing; the form is long.
     final invalid = _formKey.currentState!.validateGranularly();
@@ -115,12 +117,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
     // Asked before creating the account, so the shop has a location from the start.
     Map<String, dynamic>? shopLocation;
     if (isMechanic) {
+      setState(() => _locating = true);
       try {
         final here = await LocationService().getCurrentLocation();
         shopLocation = {'lat': here.latitude, 'lng': here.longitude};
       } catch (e) {
         debugPrint('Location fetch at registration failed: $e');
       }
+      if (!mounted) return;
+      setState(() => _locating = false);
     }
 
     final success = await authProvider.register(
@@ -130,7 +135,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
       phone: _phoneController.text.trim(),
       userType: _userType,
     );
-    if (!success || !mounted) return; // the error is shown above the form
+    if (!mounted) return;
+    if (!success) {
+      // The error box sits at the top of a long form, out of sight from this button.
+      showMessage(context, authProvider.error ?? 'Sign up failed. Please try again.', error: true);
+      return;
+    }
 
     if (isMechanic) {
       // The account exists now. If this part fails the dashboard asks for the
@@ -565,7 +575,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
                 // Register button
                 ElevatedButton(
-                  onPressed: authProvider.isLoading ? null : _register,
+                  onPressed: authProvider.isLoading || _locating ? null : _register,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.primaryButton,
                     foregroundColor: Colors.white,
@@ -575,7 +585,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     ),
                     textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
                   ),
-                  child: authProvider.isLoading
+                  child: authProvider.isLoading || _locating
                       ? const CircularProgressIndicator(color: Colors.white)
                       : const Text('Sign Up'),
                 ),
